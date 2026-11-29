@@ -67,8 +67,16 @@ class WebCheckoutCreateView(APIView):
 
         plan_id = serializer.validated_data["plan_id"]
         payment_channel = serializer.validated_data["payment_method"]
-        email = serializer.validated_data["email"]
+        email = (serializer.validated_data.get("email") or "").strip()
         client_ip = get_client_ip(request)
+
+        # Пользователь, вошедший через Telegram, может не иметь email в профиле.
+        # В этом случае без реального адреса чек и доступ не с чем связать.
+        if not request.user.email and not email:
+            return Response(
+                {"detail": "Для оплаты укажите Email для чека."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             payment = create_platega_or_stub_payment(

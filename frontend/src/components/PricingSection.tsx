@@ -191,6 +191,19 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
     e.preventDefault();
     if (!selectedPlan) return;
 
+    const checkoutEmail = meUser?.email ? "" : email.trim();
+    if (!meUser?.email && !checkoutEmail) {
+      setErrorMessage("Укажите Email для чека и связки с аккаунтом.");
+      return;
+    }
+    if (
+      !meUser?.email &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(checkoutEmail)
+    ) {
+      setErrorMessage("Укажите корректный Email.");
+      return;
+    }
+
     setLoading(true);
     setErrorMessage(null);
 
@@ -205,7 +218,7 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
         body: JSON.stringify({
           plan_id: selectedPlan.id,
           payment_method: selectedPlan.is_trial ? "sbp" : paymentMethod,
-          email: meUser?.email ? "" : email.trim(),
+          email: checkoutEmail,
         }),
       });
       const data = await res.json();
@@ -535,15 +548,19 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
                 ) : (
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-[#d8d0ff]">
-                      Email для чека (опционально)
+                      Email для чека *
                     </label>
                     <input
                       type="email"
+                      required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@gmail.com"
                       className="w-full rounded-[14px] border border-[#8b5cf6]/30 bg-[#0d0720] px-3.5 py-2.5 text-sm text-[#efeaff] placeholder-[#7e75ad] focus:border-[#7ae9eb] focus:outline-none"
                     />
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-[#9e96cc]">
+                      Email обязателен для отправки чека и связки доступа с кабинетом.
+                    </p>
                   </div>
                 )}
 

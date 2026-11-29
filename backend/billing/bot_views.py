@@ -24,7 +24,17 @@ class BotPaymentCreateSerializer(serializers.Serializer):
     plan_id = serializers.IntegerField(min_value=1)
     method = serializers.ChoiceField(choices=["balance", "external"], default="external")
     payment_method = serializers.ChoiceField(choices=["sbp", "crypto"], default="sbp")
-    email = serializers.EmailField(required=False, allow_blank=True, allow_null=True, default="")
+    email = serializers.EmailField(
+        required=True,
+        allow_blank=False,
+        allow_null=False,
+        error_messages={
+            "required": "Для оплаты необходимо указать Email.",
+            "blank": "Для оплаты необходимо указать Email.",
+            "null": "Для оплаты необходимо указать Email.",
+            "invalid": "Укажите корректный Email.",
+        },
+    )
 
 
 class BotProfileView(APIView):
@@ -104,6 +114,11 @@ class BotPaymentCreateView(APIView):
         plan_id = serializer.validated_data["plan_id"]
         payment_channel = serializer.validated_data["payment_method"]
         email = (serializer.validated_data.get("email") or "").strip()
+        if not email:
+            return Response(
+                {"detail": "Для оплаты необходимо указать Email."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         user = User.objects.filter(telegram_id=telegram_id).first()
         if user is None:
