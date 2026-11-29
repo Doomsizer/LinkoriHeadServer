@@ -23,6 +23,8 @@ from probes.country_utils import (
 from probes.models import WorkingPublicConfig
 
 from .uri_builder import (
+    MAX_CLASH_PROXIES,
+    build_clash_yaml_payload,
     build_inbound_uri,
     build_subscription_payload,
     build_xray_country_grouped_payload,
@@ -38,11 +40,15 @@ MAX_ITEMS_GENERAL_SUB = 40
 TAIL_EXTRA_COUNTRIES_COUNT = 5
 MAX_PUBLIC_PER_COUNTRY_IN_XRAY = 8
 
+# Hidify удален: подписка у него не работает (не шлет X-Hwid и не понимает наш формат).
+# PrizrakBox — единственный из mihomo-семейства клиент, который официально шлет
+# X-Hwid/X-Device-OS/X-Ver-OS/X-Device-Model и читает X-Hwid-* ответы сервера.
+# Обычные Clash/ClashX/Mihomo не передают HWID, поэтому в список поддержки не добавляются.
 DEEPLINK_SCHEMES = {
     "happ": ("Happ", "happ://add/{sub_url}"),
     "v2raytun": ("v2RayTun", "v2raytun://import/{sub_url}"),
-    "hiddify": ("Hiddify", "hiddify://import/{sub_url}"),
     "incy": ("INCY", "incy://import/{sub_url}"),
+    "prizrakbox": ("PrizrakBox", "prizrak-box://install-config?url={sub_url}"),
 }
 
 
@@ -78,6 +84,17 @@ def is_xray_json_client(request, user_agent: str) -> bool:
         return True
     ua = user_agent.lower()
     return "happ" in ua or "incy" in ua
+
+
+def is_clash_yaml_client(request, user_agent: str) -> bool:
+    """PrizrakBox и другие mihomo-совместимые клиенты получают YAML вместо base64 URI."""
+    fmt = request.GET.get("format", "").lower().strip()
+    if fmt in ("clash", "yaml", "yml", "mihomo"):
+        return True
+    if fmt in ("uri", "xray", "json"):
+        return False
+    ua = user_agent.lower()
+    return any(marker in ua for marker in ("prizrak", "mihomo", "clash", "stash"))
 
 
 def build_subscription_headers(
@@ -472,8 +489,8 @@ class SubscriptionGatewayView(View):
                 "sub_wifi_url": f"{base_sub_url}/wifi",
                 "open_happ_url": f"{prefix}/open/happ",
                 "open_v2raytun_url": f"{prefix}/open/v2raytun",
-                "open_hiddify_url": f"{prefix}/open/hiddify",
                 "open_incy_url": f"{prefix}/open/incy",
+                "open_prizrakbox_url": f"{prefix}/open/prizrakbox",
             }
             response = render(
                 request,
@@ -572,8 +589,9 @@ class SubscriptionGatewayView(View):
                     last_ip=client_ip,
                 )
 
-        # 6. Для Happ и INCY отдаем сгруппированный по странам Xray JSON с leastLoad + costs,
-        #    для остальных клиентов — компактный base64
+        # 6. Happ/INCY — сгруппированный Xray JSON с leastLoad + costs,
+        #    PrizrakBox и mihomo-совместимые — YAML с url-test/fallback и RU-direct,
+        #    остальные — компактный base64 со ссылками.
         inbounds = _select_live_inbounds(network_type=net)
         if is_xray_json_client(request, user_agent):
             grouped_public = _select_grouped_public_items_for_xray(network_type=net)
@@ -584,6 +602,16 @@ class SubscriptionGatewayView(View):
                 network_type=net,
             )
             content_type = "application/json; charset=utf-8"
+        elif is_clash_yaml_client(request, user_agent):
+            public_quota = max(0, MAX_CLASH_PROXIES - len(inbounds))
+            public_uris = _select_working_public_uris(network_type=net, quota=public_quota)
+            payload = build_clash_yaml_payload(
+                subscription=subscription,
+                inbounds=inbounds,
+                extra_uris=public_uris,
+                network_type=net,
+            )
+            content_type = "application/yaml; charset=utf-8"
         else:
             max_items = MAX_ITEMS_PER_NETWORK_SUB if net in ("lte", "wifi") else MAX_ITEMS_GENERAL_SUB
             max_real_servers = max_items - 1
@@ -605,6 +633,9 @@ class SubscriptionGatewayView(View):
             subscription, network_type=net
         ).items():
             response[header_name] = header_value
+        if content_type.startswith("application/yaml"):
+            # Клиенты Clash/Mihomo часто ориентируются на расширение при импорте файла.
+            response["content-disposition"] = 'attachment; filename="linkori.yaml"'
         response["Cache-Control"] = "no-store, no-cache, must-revalidate"
         return response
 

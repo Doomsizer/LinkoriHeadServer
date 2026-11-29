@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 from collections.abc import Iterable
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
@@ -164,6 +165,17 @@ LOCAL_SERVICE_IPS: tuple[str, ...] = (
 )
 
 LOCAL_DIRECT_PORTS = "1,25,1900,22222,22224,33470,8886,6881,51413"
+
+# Clash/Mihomo (в т.ч. PrizrakBox) не запускают отдельное ядро на каждый конфиг,
+# поэтому один YAML может держать больше прокси, чем Xray-профиль на iOS.
+MAX_CLASH_PROXIES = 30
+
+# Аналог burstObservatory в mihomo: url-test/fallback periodicity проверяют
+# каждый прокси реальным handshake, а не только ICMP.
+CLASH_HEALTH_URL = "https://cp.cloudflare.com/generate_204"
+CLASH_HEALTH_INTERVAL = 300
+CLASH_HEALTH_TOLERANCE = 100
+CLASH_AUTO_GROUP = "⭐ Автовыбор"
 
 
 def _build_client_dns() -> dict:
@@ -867,6 +879,399 @@ def build_xray_country_grouped_payload(
         budget -= 1
 
     return json.dumps(configs, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Clash / Mihomo YAML (PrizrakBox, Clash Meta, ClashX Meta, Stash и т.п.)
+# ---------------------------------------------------------------------------
+#
+# Вместо burstObservatory здесь используются proxy-groups url-test/fallback:
+# mihomo реально делает HTTPS-запрос к CLASH_HEALTH_URL через каждый прокси и
+# держит статистику задержек, после чего url-test выбирает лучший. RU-трафик
+# уходит на DIRECT по geosite/category-ru + системному DNS, чтобы госуслуги,
+# банки и локальные сервисы не ломались при включенном VPN.
+
+
+def _yaml_quote(value: str) -> str:
+    """Все строки в двойных кавычках: имена содержат emoji, пробелы и ':'."""
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+    return f'"{escaped}"'
+
+
+def _yaml_key(key: str) -> str:
+    # Ключи вроде geosite:category-ru требуют кавычек, иначе YAML их не прочтет.
+    if re.fullmatch(r"[A-Za-z0-9_./-]+", key):
+        return key
+    return _yaml_quote(key)
+
+
+def _yaml_scalar(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    return _yaml_quote(str(value))
+
+
+def _dump_yaml(obj, indent: int = 0) -> list[str]:
+    """Минимальный безопасный эмиттер: без внешней зависимости от PyYAML."""
+    pad = " " * indent
+    lines: list[str] = []
+
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            k = _yaml_key(str(key))
+            if isinstance(value, (dict, list)) and value:
+                lines.append(f"{pad}{k}:")
+                lines.extend(_dump_yaml(value, indent + 2))
+            elif isinstance(value, dict):
+                lines.append(f"{pad}{k}: {{}}")
+            elif isinstance(value, list):
+                lines.append(f"{pad}{k}: []")
+            else:
+                lines.append(f"{pad}{k}: {_yaml_scalar(value)}")
+    elif isinstance(obj, list):
+        for item in obj:
+            if isinstance(item, dict) and item:
+                child = _dump_yaml(item, indent + 2)
+                first = child[0][indent + 2 :]
+                lines.append(f"{pad}- {first}")
+                lines.extend(child[1:])
+            elif isinstance(item, dict):
+                lines.append(f"{pad}- {{}}")
+            else:
+                lines.append(f"{pad}- {_yaml_scalar(item)}")
+
+    return lines
+
+
+def _clash_proxy_common(name: str, proxy_type: str, host: str, port: int) -> dict:
+    return {"name": name, "type": proxy_type, "server": host, "port": int(port)}
+
+
+def _inbound_to_clash_proxy(
+    subscription: Subscription,
+    inbound: NodeInbound,
+    name: str,
+) -> dict | None:
+    extra = inbound.extra_params or {}
+    host = str(inbound.connect_host)
+    port = int(inbound.connect_port)
+    uuid_str = str(subscription.xray_uuid)
+
+    if inbound.protocol == NodeInbound.Protocol.VLESS_REALITY:
+        net_type = str(extra.get("type", "tcp") or "tcp").lower()
+        proxy = _clash_proxy_common(name, "vless", host, port)
+        proxy.update(
+            {
+                "uuid": uuid_str,
+                "network": net_type,
+                "tls": True,
+            }
+        )
+        sni = str(extra.get("sni", "") or "").strip()
+        if sni:
+            proxy["servername"] = sni
+
+        reality: dict = {}
+        pbk = str(extra.get("pbk", "") or "").strip()
+        sid = str(extra.get("sid", "") or "").strip()
+        if pbk:
+            reality["public-key"] = pbk
+        if sid:
+            reality["short-id"] = sid
+        if reality:
+            proxy["reality-opts"] = reality
+
+        fp = str(extra.get("fp", "chrome") or "chrome").strip()
+        if fp:
+            proxy["client-fingerprint"] = fp
+
+        if net_type == "grpc":
+            grpc: dict = {}
+            service_name = str(extra.get("service_name", "") or "").strip()
+            if service_name:
+                grpc["grpc-service-name"] = service_name
+            if grpc:
+                proxy["grpc-opts"] = grpc
+        else:
+            flow = str(extra.get("flow", "") or "").strip()
+            if flow:
+                proxy["flow"] = flow
+        return proxy
+
+    if inbound.protocol == NodeInbound.Protocol.VLESS_WS:
+        ws_host = str(extra.get("host") or extra.get("sni") or host).strip()
+        security = str(extra.get("security", "tls") or "tls").lower()
+        proxy = _clash_proxy_common(name, "vless", host, port)
+        proxy.update(
+            {
+                "uuid": uuid_str,
+                "network": "ws",
+                "tls": security == "tls",
+                "ws-opts": {
+                    "path": str(extra.get("path", "/") or "/"),
+                    "headers": {"host": ws_host},
+                },
+            }
+        )
+        if security == "tls":
+            sni = str(extra.get("sni") or ws_host).strip()
+            if sni:
+                proxy["servername"] = sni
+            fp = str(extra.get("fp", "chrome") or "chrome").strip()
+            if fp:
+                proxy["client-fingerprint"] = fp
+            alpn_str = str(extra.get("alpn", "") or "")
+            alpn = [x.strip() for x in alpn_str.split(",") if x.strip()]
+            if alpn:
+                proxy["alpn"] = alpn
+        return proxy
+
+    if inbound.protocol == NodeInbound.Protocol.HYSTERIA2:
+        proxy = _clash_proxy_common(name, "hysteria2", host, port)
+        proxy["password"] = uuid_str
+
+        sni = str(extra.get("sni", "") or "").strip()
+        if sni:
+            proxy["sni"] = sni
+
+        alpn_str = str(extra.get("alpn", "h3") or "h3")
+        alpn = [x.strip() for x in alpn_str.split(",") if x.strip()] or ["h3"]
+        proxy["alpn"] = alpn
+
+        if extra.get("insecure"):
+            proxy["skip-cert-verify"] = True
+
+        pin_hex = _normalize_pin_sha256(str(extra.get("pin_sha256", "") or "")).replace(":", "")
+        if pin_hex:
+            # mihomo ожидает hex-отпечаток SHA-256 без двоеточий.
+            proxy["fingerprint"] = pin_hex
+
+        obfs = str(extra.get("obfs", "") or "").strip()
+        obfs_pwd = str(extra.get("obfs_password", "") or "").strip()
+        if obfs and obfs_pwd:
+            proxy["obfs"] = obfs
+            proxy["obfs-password"] = obfs_pwd
+
+        mport = str(extra.get("mport", "") or "").strip()
+        if mport:
+            proxy["ports"] = mport
+        return proxy
+
+    return None
+
+
+def _uri_to_clash_proxy(uri: str, name: str) -> dict | None:
+    parsed = urlparse(uri.strip())
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname
+    port = parsed.port
+    if not host or not port:
+        return None
+
+    params = parse_qs(parsed.query, keep_blank_values=True)
+
+    def q(param: str, default: str = "") -> str:
+        vals = params.get(param)
+        return unquote(vals[0]) if vals else default
+
+    if scheme == "vless":
+        uuid_str = unquote(parsed.username or "")
+        if not uuid_str:
+            return None
+        net_type = q("type", "tcp").lower() or "tcp"
+        security = q("security", "none").lower() or "none"
+        proxy = _clash_proxy_common(name, "vless", host, port)
+        proxy.update({"uuid": uuid_str, "network": net_type, "tls": security in ("tls", "reality")})
+
+        if security == "reality":
+            reality: dict = {}
+            if q("pbk"):
+                reality["public-key"] = q("pbk")
+            if q("sid"):
+                reality["short-id"] = q("sid")
+            if reality:
+                proxy["reality-opts"] = reality
+            if q("fp"):
+                proxy["client-fingerprint"] = q("fp", "chrome") or "chrome"
+        elif security == "tls":
+            if q("sni"):
+                proxy["servername"] = q("sni")
+            if q("insecure") in ("1", "true") or q("allowInsecure") in ("1", "true"):
+                proxy["skip-cert-verify"] = True
+            if q("fp"):
+                proxy["client-fingerprint"] = q("fp")
+            alpn = [x.strip() for x in q("alpn").split(",") if x.strip()]
+            if alpn:
+                proxy["alpn"] = alpn
+
+        if net_type == "ws":
+            ws_opts: dict = {"path": q("path", "/") or "/"}
+            ws_host = q("host") or q("sni")
+            if ws_host:
+                ws_opts["headers"] = {"host": ws_host}
+            proxy["ws-opts"] = ws_opts
+        elif net_type == "grpc":
+            grpc: dict = {}
+            if q("serviceName"):
+                grpc["grpc-service-name"] = q("serviceName")
+            if grpc:
+                proxy["grpc-opts"] = grpc
+
+        flow = q("flow").strip()
+        if flow and security == "reality" and net_type != "grpc":
+            proxy["flow"] = flow
+        return proxy
+
+    if scheme in ("hy2", "hysteria2"):
+        user_part = unquote(parsed.username or "")
+        pass_part = unquote(parsed.password or "")
+        auth = f"{user_part}:{pass_part}" if pass_part else user_part
+        if not auth:
+            return None
+
+        proxy = _clash_proxy_common(name, "hysteria2", host, port)
+        proxy["password"] = auth
+        alpn = [x.strip() for x in q("alpn", "h3").split(",") if x.strip()] or ["h3"]
+        proxy["alpn"] = alpn
+        if q("sni"):
+            proxy["sni"] = q("sni")
+        if q("insecure") in ("1", "true", "yes"):
+            proxy["skip-cert-verify"] = True
+        pin_hex = _normalize_pin_sha256(q("pinSHA256") or q("pinsha256")).replace(":", "")
+        if pin_hex:
+            proxy["fingerprint"] = pin_hex
+        if q("obfs") == "salamander" and q("obfs-password"):
+            proxy["obfs"] = "salamander"
+            proxy["obfs-password"] = q("obfs-password")
+        if q("mport"):
+            proxy["ports"] = q("mport")
+        return proxy
+
+    return None
+
+
+def _build_clash_rules(local_direct: bool = True) -> list[str]:
+    rules: list[str] = []
+    if local_direct:
+        # geosite:category-ru покрывает российские домены целиком — госуслуги,
+        # банки, маркетплейсы и т.п. идут мимо туннеля.
+        rules.append("GEOSITE,category-ru,DIRECT")
+        rules.append("GEOIP,private,DIRECT,no-resolve")
+        rules.extend(
+            f"IP-CIDR,{cidr},DIRECT,no-resolve"
+            for cidr in (*LOCAL_ROUTE_IPS, *LOCAL_SERVICE_IPS)
+        )
+        rules.extend(
+            f"DST-PORT,{port},DIRECT" for port in LOCAL_DIRECT_PORTS.split(",") if port
+        )
+    rules.append(f"MATCH,{CLASH_AUTO_GROUP}")
+    return rules
+
+
+def build_clash_yaml_payload(
+    subscription: Subscription,
+    inbounds: Iterable[NodeInbound],
+    extra_uris: Iterable[str] = (),
+    network_type: str | None = None,
+    local_direct: bool = True,
+) -> str:
+    """
+    Один Clash/Mihomo YAML с proxy-groups url-test + fallback вместо burstObservatory.
+    Используется PrizrakBox и любым клиентом, который умеет слать X-Hwid.
+    """
+    inbound_list = list(inbounds)
+    ordered = sorted(
+        inbound_list,
+        key=lambda inb: _inbound_preference_key(inb, network_type),
+    )
+
+    proxies: list[dict] = []
+    used_names: set[str] = set()
+
+    def add_proxy(proxy: dict | None) -> None:
+        if proxy is None:
+            return
+        name = proxy["name"]
+        if name in used_names:
+            suffix = 2
+            while f"{name} #{suffix}" in used_names:
+                suffix += 1
+            proxy["name"] = f"{name} #{suffix}"
+        used_names.add(proxy["name"])
+        proxies.append(proxy)
+
+    for inbound in ordered:
+        if len(proxies) >= MAX_CLASH_PROXIES:
+            break
+        add_proxy(_inbound_to_clash_proxy(subscription, inbound, _build_label(inbound)))
+
+    for uri in extra_uris:
+        if len(proxies) >= MAX_CLASH_PROXIES:
+            break
+        add_proxy(_uri_to_clash_proxy(uri, f"Pub {len(proxies) + 1}"))
+
+    proxy_names = [p["name"] for p in proxies]
+    groups: list[dict] = []
+    if proxy_names:
+        groups.append(
+            {
+                "name": CLASH_AUTO_GROUP,
+                "type": "url-test",
+                "proxies": proxy_names,
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+                "tolerance": CLASH_HEALTH_TOLERANCE,
+            }
+        )
+        groups.append(
+            {
+                "name": "Резерв",
+                "type": "fallback",
+                "proxies": proxy_names,
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+            }
+        )
+
+    config: dict = {"mode": "rule"}
+    if local_direct:
+        config["dns"] = {
+            "enable": True,
+            "ipv6": False,
+            "enhanced-mode": "redir-host",
+            "default-nameserver": ["system", "77.88.8.8", "1.1.1.1"],
+            "proxy-server-nameserver": [
+                "https://1.1.1.1/dns-query",
+                "https://8.8.8.8/dns-query",
+            ],
+            "nameserver": [
+                "https://1.1.1.1/dns-query",
+                "https://8.8.8.8/dns-query",
+            ],
+            "nameserver-policy": {
+                "geosite:category-ru": "system",
+                "geosite:private": "system",
+            },
+        }
+    rules = _build_clash_rules(local_direct=local_direct)
+    if not proxy_names:
+        # Не ссылаемся на несуществующую группу, если живых нод нет вообще.
+        rules = [r for r in rules if not r.startswith("MATCH,")] + ["MATCH,DIRECT"]
+
+    config["proxies"] = proxies
+    config["proxy-groups"] = groups
+    config["rules"] = rules
+
+    header = "# Linkori — Clash/Mihomo subscription"
+    return "\n".join([header, *_dump_yaml(config)]) + "\n"
 
 
 PROTOCOL_SHORT_LABELS = {

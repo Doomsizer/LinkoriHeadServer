@@ -495,16 +495,16 @@ export default function CabinetPage() {
                 Открыть в v2RayTun
               </a>
               <a
-                href={`${activeSubUrl}/open/hiddify`}
-                className="rounded-xl border border-[#7ae9eb]/35 bg-[#7ae9eb]/10 px-4 py-2 text-xs font-semibold text-[#7ae9eb] hover:bg-[#7ae9eb]/20"
-              >
-                Открыть в Hiddify
-              </a>
-              <a
                 href={`${activeSubUrl}/open/incy`}
                 className="rounded-xl border border-[#7ae9eb]/35 bg-[#7ae9eb]/10 px-4 py-2 text-xs font-semibold text-[#7ae9eb] hover:bg-[#7ae9eb]/20"
               >
                 Открыть в INCY
+              </a>
+              <a
+                href={`${activeSubUrl}/open/prizrakbox`}
+                className="rounded-xl border border-[#7ae9eb]/35 bg-[#7ae9eb]/10 px-4 py-2 text-xs font-semibold text-[#7ae9eb] hover:bg-[#7ae9eb]/20"
+              >
+                Открыть в PrizrakBox
               </a>
               <Link
                 href="/#pricing"

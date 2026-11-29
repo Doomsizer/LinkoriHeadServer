@@ -467,3 +467,154 @@ class AdminTestSubscriptionTests(TestCase):
 
     def test_unknown_token_still_404(self):
         self.assertEqual(self._get(url="/not-the-admin-token").status_code, 404)
+
+
+@override_settings(ALLOWED_HOSTS=["sub.linkori.org", "linkori.org", "testserver"])
+class ClashAndDeeplinkTests(TestCase):
+    """PrizrakBox/mihomo: YAML с url-test + RU-direct, деплинки и HWID-гейт."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="tg_3003", telegram_id=3003)
+        self.plan = Plan.objects.create(
+            code="month_3",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=29900,
+            traffic_limit_gb=0,
+            max_devices=3,
+        )
+        self.sub = Subscription.objects.create(
+            user=self.user,
+            plan=self.plan,
+            max_devices=3,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        self.node = VpnNode.objects.create(
+            name="Netherlands",
+            country_code="NL",
+            flag_emoji="🇳🇱",
+            ip_address="198.51.100.60",
+            panel_url="https://198.51.100.60:2053",
+            panel_api_token="token",
+            priority=10,
+        )
+        self.hy2 = NodeInbound.objects.create(
+            node=self.node,
+            xui_inbound_id=1,
+            protocol=NodeInbound.Protocol.HYSTERIA2,
+            display_name="[Pr 👑] Netherlands (игровой)",
+            connect_host="198.51.100.60",
+            connect_port=443,
+            extra_params={
+                "sni": "nl.example.com",
+                "alpn": "h3",
+                "pin_sha256": "ab:cd:ef",
+                "obfs": "salamander",
+                "obfs_password": "secret",
+            },
+            is_enabled=True,
+            health_status=NodeInbound.HealthStatus.ONLINE,
+        )
+        self.reality = NodeInbound.objects.create(
+            node=self.node,
+            xui_inbound_id=2,
+            protocol=NodeInbound.Protocol.VLESS_REALITY,
+            display_name="[Pr 👑] Netherlands Reality",
+            connect_host="198.51.100.60",
+            connect_port=8443,
+            extra_params={
+                "type": "tcp",
+                "pbk": "public-key-value",
+                "sid": "abcd",
+                "sni": "nl.example.com",
+                "fp": "chrome",
+            },
+            is_enabled=True,
+            health_status=NodeInbound.HealthStatus.ONLINE,
+        )
+
+    def _get(self, url=None, ua="PrizrakBox/1.0", hwid="prizrak-device-001"):
+        headers = {
+            "HTTP_HOST": "sub.linkori.org",
+            "HTTP_ACCEPT": "*/*",
+            "HTTP_USER_AGENT": ua,
+        }
+        if hwid is not None:
+            headers["HTTP_X_HWID"] = hwid
+        return self.client.get(url or f"/{self.sub.sub_token}", **headers)
+
+    def test_clash_yaml_has_url_test_fallback_and_ru_direct(self):
+        response = self._get()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("application/yaml", response["Content-Type"])
+        self.assertIn("linkori.yaml", response["content-disposition"])
+
+        body = response.content.decode("utf-8")
+        self.assertIn("vless", body)
+        self.assertIn("hysteria2", body)
+        self.assertIn("reality-opts:", body)
+        self.assertIn("public-key", body)
+        # pinSHA256 подается в mihomo как hex без двоеточий.
+        self.assertIn("abcdef", body)
+        self.assertNotIn("ab:cd:ef", body)
+        # mihomo-аналог burstObservatory: реальные HTTPS-пробы и автовыбор.
+        self.assertIn("url-test", body)
+        self.assertIn("fallback", body)
+        self.assertIn("https://cp.cloudflare.com/generate_204", body)
+        # RU-direct по геобазе и системный DNS для локальных имен.
+        self.assertIn("GEOSITE,category-ru,DIRECT", body)
+        self.assertIn("GEOIP,private,DIRECT,no-resolve", body)
+        self.assertIn("geosite:category-ru", body)
+        self.assertIn("nameserver-policy:", body)
+        # Приватные сети и локальные сервис-порты идут мимо туннеля.
+        self.assertIn("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve", body)
+        self.assertIn("DST-PORT,51413,DIRECT", body)
+        self.assertIn("MATCH,⭐ Автовыбор", body)
+        # Никаких base64 URI и Xray-балансеров в YAML-формате.
+        self.assertNotIn("burstObservatory", body)
+        self.assertNotIn("hysteria2://", body)
+
+    def test_clash_format_explicit_and_xray_format_wins(self):
+        yaml_res = self._get(
+            url=f"/{self.sub.sub_token}?format=clash", ua="curl/8.5"
+        )
+        self.assertEqual(yaml_res.status_code, 200)
+        self.assertIn("url-test", yaml_res.content.decode())
+
+        xray_res = self._get(url=f"/{self.sub.sub_token}?format=xray", ua="PrizrakBox/1.0")
+        self.assertEqual(xray_res.status_code, 200)
+        self.assertIn("application/json", xray_res["Content-Type"])
+
+    def test_clash_still_requires_hwid(self):
+        response = self._get(url=f"/{self.sub.sub_token}?format=clash", hwid=None)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response["x-hwid-not-supported"], "true")
+
+    def test_hidify_deeplink_is_gone_and_prizrakbox_works(self):
+        self.assertEqual(
+            self.client.get(
+                f"/{self.sub.sub_token}/open/hiddify", HTTP_HOST="sub.linkori.org"
+            ).status_code,
+            404,
+        )
+        response = self.client.get(
+            f"/{self.sub.sub_token}/open/prizrakbox", HTTP_HOST="sub.linkori.org"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response["Content-Type"])
+        self.assertIn("prizrak-box://install-config", response.content.decode())
+
+    def test_browser_stub_offers_prizrakbox_not_hidify(self):
+        response = self.client.get(
+            f"/{self.sub.sub_token}",
+            HTTP_HOST="sub.linkori.org",
+            HTTP_ACCEPT="text/html,application/xhtml+xml",
+            HTTP_SEC_FETCH_DEST="document",
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertIn("PrizrakBox", body)
+        self.assertIn("/open/prizrakbox", body)
+        self.assertNotIn("Hiddify", body)
+        self.assertNotIn("/open/hiddify", body)
