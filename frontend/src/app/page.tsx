@@ -1,8 +1,16 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { PricingSection } from "@/components/PricingSection";
-import { fetchPublicPlans } from "@/lib/api";
+import { fetchPublicPlans, type PublicPlan } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Linkori — приватный прокси-сервис с ключом доступа",
+  description:
+    "Защищенное соединение, шифрование в публичном Wi-Fi и персональная ссылка подписки из Telegram-бота. До 10 устройств, безлимитный трафик, VLESS и Hysteria 2.",
+  alternates: { canonical: "/" },
+};
 
 const FEATURES = [
   {
@@ -25,12 +33,16 @@ const FEATURES = [
 
 const FAQS = [
   {
-    q: "Как подключиться после оплаты?",
-    a: "Выберите тариф на сайте или в боте @linkoribot, укажите email и оплатите заказ. Сразу после оплаты откроется персональная ссылка подписки — вставьте ее в приложение, и соединение заработает за минуту.",
+    q: "Как получить ключ доступа и подключиться после оплаты?",
+    a: "Выберите тариф на сайте или в боте @linkoribot, укажите email и оплатите заказ. Сразу после оплаты откроется персональная ссылка подписки — это и есть ваш ключ доступа. Вставьте его в приложение, и защищенное соединение заработает за минуту.",
   },
   {
     q: "На каких устройствах работает подключение?",
-    a: "На iOS, Android, Windows, macOS и Linux через приложения Happ, v2RayTun или Hiddify. Одна подписка поддерживает до 10 устройств.",
+    a: "На iOS, Android, Windows, macOS и Linux через приложения Happ, v2RayTun или Hiddify. Один ключ доступа действует до 10 устройств, трафик без ограничений.",
+  },
+  {
+    q: "Можно ли управлять доступом через Telegram-бот?",
+    a: "Да. Бот @linkoribot позволяет выбрать тариф, оплатить доступ, получить ключ доступа, продлить подписку и обратиться в поддержку. Вход на сайт доступен по email-коду или через тот же бот.",
   },
   {
     q: "Как связаться со службой поддержки?",
@@ -38,11 +50,62 @@ const FAQS = [
   },
 ];
 
+function buildPageJsonLd(plans: PublicPlan[]) {
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebApplication",
+        "@id": "https://linkori.org/#app",
+        name: "Linkori",
+        url: "https://linkori.org",
+        applicationCategory: "Utilities",
+        operatingSystem: ["iOS", "Android", "Windows", "macOS", "Linux"],
+        description:
+          "Приватный прокси-сервис: защищенное соединение, шифрование в публичных Wi-Fi сетях и персональный ключ доступа из Telegram-бота.",
+        featureList: [
+          "Шифрование соединения",
+          "Ключ доступа в Telegram-боте @linkoribot",
+          "До 10 устройств по одной ссылке",
+          "Безлимитный трафик",
+          "VLESS, Hysteria 2 и TLS/CDN-маршрутизация",
+          "Поддержка iOS, Android, Windows, macOS и Linux",
+        ],
+        offers: plans
+          .filter((plan) => !plan.is_trial)
+          .map((plan) => ({
+            "@type": "Offer",
+            name: plan.name,
+            price: plan.price_kopeks / 100,
+            priceCurrency: "RUB",
+            url: "https://linkori.org/#pricing",
+            availability: "https://schema.org/InStock",
+          })),
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://linkori.org/#faq",
+        mainEntity: FAQS.map((item) => ({
+          "@type": "Question",
+          name: item.q,
+          acceptedAnswer: { "@type": "Answer", text: item.a },
+        })),
+      },
+    ],
+  };
+}
+
 export default async function HomePage() {
   const plans = await fetchPublicPlans();
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(buildPageJsonLd(plans)).replace(/</g, "\\u003c"),
+        }}
+      />
       <section className="border-b border-[#8b5cf6]/20">
         <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 lg:grid-cols-[1fr_340px] lg:py-20">
           <div>

@@ -1,7 +1,15 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { fetchLegalDocs } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Политика конфиденциальности — Linkori",
+  description:
+    "Как Linkori обрабатывает данные: Telegram ID, email и технические данные подключения. Без инспекции трафика. Связь: support@linkori.org, @Linkorisupport.",
+  alternates: { canonical: "/privacy" },
+};
 
 export default async function PrivacyPage() {
   const docs = await fetchLegalDocs();

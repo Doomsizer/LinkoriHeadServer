@@ -27,6 +27,173 @@ LEAST_LOAD_MAX_RTT = "2500ms"
 # Доля допустимых провалов в выборке: 1 провал из 3 проб проходит, 2 из 3 отсекаются.
 LEAST_LOAD_TOLERANCE = 0.5
 
+# Локальные ресурсы резолвятся системным резолвером и идут мимо выбранного outbound.
+# Список намеренно компактный: его легко расширять без правки логики сборки конфига.
+LOCAL_DNS_DOMAINS: tuple[str, ...] = (
+    "domain:2gis.ru",
+    "domain:avito.ru",
+    "domain:avito.st",
+    "domain:ok.ru",
+    "domain:okcdn.ru",
+    "domain:mycdn.me",
+    "domain:ozon.ru",
+    "domain:ozon.by",
+    "domain:ozon.kz",
+    "domain:ozonusercontent.com",
+    "domain:wb.ru",
+    "domain:wildberries.ru",
+    "domain:wbstatic.net",
+    "domain:gosuslugi.ru",
+    "domain:gosuslugi.org",
+    "domain:rzd.ru",
+    "domain:mvd.ru",
+    "domain:cbr.ru",
+    "domain:nalog.ru",
+    "domain:kremlin.ru",
+    "domain:government.ru",
+    "domain:mos.ru",
+    "domain:spb.ru",
+    "domain:mail.ru",
+    "domain:cloud.mail.ru",
+    "domain:userapi.com",
+    "domain:vk.ru",
+    "domain:vk.com",
+    "domain:vk-cdn.net",
+    "domain:cdn-vk.ru",
+    "domain:kinopoisk.ru",
+    "domain:rutube.ru",
+    "domain:tinkoff.ru",
+    "domain:tbank.ru",
+    "domain:sber.ru",
+    "domain:sberbank.ru",
+    "domain:vtb.ru",
+    "domain:alfabank.ru",
+    "domain:gazprombank.ru",
+    "domain:raiffeisen.ru",
+    "domain:mts.ru",
+    "domain:beeline.ru",
+    "domain:megafon.ru",
+    "domain:tele2.ru",
+    "domain:t2.ru",
+    "domain:rostelecom.ru",
+    "domain:magnit.ru",
+    "domain:x5.ru",
+    "domain:perekrestok.ru",
+    "domain:5ka.ru",
+    "domain:samokat.ru",
+    "domain:ozoncard.ru",
+    "domain:yoomoney.ru",
+    "domain:qiwi.ru",
+    "domain:emias.info",
+    "domain:max.ru",
+    "domain:oneme.ru",
+    "keyword:yandex",
+    "keyword:ozon",
+    "keyword:wildberries",
+    "keyword:megamarket",
+    "keyword:avito",
+    "keyword:gosuslugi",
+    "keyword:kinopoisk",
+    "keyword:rutube",
+)
+
+# Диапазоны локальных сервисов. Используются, когда имя домена недоступно:
+# прямое подключение по IP, QUIC, зашифрованное имя или резолвинг вне списка доменов.
+LOCAL_ROUTE_IPS: tuple[str, ...] = (
+    "5.45.192.0/18",
+    "5.61.16.0/21",
+    "5.101.40.0/22",
+    "5.255.192.0/18",
+    "37.9.64.0/18",
+    "37.140.128.0/18",
+    "62.217.160.0/20",
+    "77.75.152.0/21",
+    "77.88.0.0/18",
+    "81.30.112.0/21",
+    "87.240.128.0/18",
+    "87.250.224.0/19",
+    "89.208.208.0/22",
+    "89.208.216.0/21",
+    "90.156.148.0/22",
+    "91.223.63.0/24",
+    "92.255.112.0/20",
+    "93.158.128.0/18",
+    "94.100.176.0/20",
+    "95.108.128.0/17",
+    "95.163.32.0/19",
+    "95.213.0.0/17",
+    "141.8.128.0/18",
+    "155.212.192.0/20",
+    "176.101.88.0/21",
+    "178.154.128.0/18",
+    "185.32.184.0/22",
+    "185.86.144.0/22",
+    "188.93.56.0/21",
+    "193.169.248.0/23",
+    "194.190.12.0/24",
+    "195.211.20.0/22",
+    "212.233.72.0/21",
+    "213.180.192.0/19",
+    "217.12.96.0/21",
+    "217.14.48.0/20",
+    "217.20.144.0/20",
+    "217.69.128.0/20",
+    "2a02:6b8::/29",
+)
+
+# Приватные, служебные и multicast-сети никогда не идут в автовыбор.
+LOCAL_SERVICE_IPS: tuple[str, ...] = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/3",
+    "::/127",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+)
+
+LOCAL_DIRECT_PORTS = "1,25,1900,22222,22224,33470,8886,6881,51413"
+
+
+def _build_client_dns() -> dict:
+    """Системный DNS для локальных имен, внешний DNS для остальных."""
+    return {
+        "disableCache": False,
+        "queryStrategy": "UseIPv4",
+        "servers": [
+            {
+                "address": "localhost",
+                "domains": list(LOCAL_DNS_DOMAINS),
+                "skipFallback": True,
+            },
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query",
+            "localhost",
+        ],
+    }
+
+
+def _build_local_routing_rules() -> list[dict]:
+    """Правила идут перед balancer, иначе balancer перехватит весь трафик."""
+    return [
+        {"type": "field", "protocol": ["bittorrent"], "outboundTag": "direct"},
+        {"type": "field", "port": LOCAL_DIRECT_PORTS, "outboundTag": "direct"},
+        {"type": "field", "domain": list(LOCAL_DNS_DOMAINS), "outboundTag": "direct"},
+        {"type": "field", "ip": list(LOCAL_ROUTE_IPS), "outboundTag": "direct"},
+        {"type": "field", "ip": list(LOCAL_SERVICE_IPS), "outboundTag": "direct"},
+    ]
+
 
 def _format_host(host: str) -> str:
     if ":" in host and not host.startswith("["):
@@ -504,7 +671,12 @@ def _trim_outbounds(outbounds: list[dict]) -> list[dict]:
     return prem + public[:room]
 
 
-def _make_xray_group_config(remarks: str, outbounds: list[dict]) -> dict:
+def _make_xray_group_config(
+    remarks: str,
+    outbounds: list[dict],
+    *,
+    local_direct: bool = True,
+) -> dict:
     outbounds = _trim_outbounds(list(outbounds))
     config: dict = {
         "remarks": remarks,
@@ -522,6 +694,11 @@ def _make_xray_group_config(remarks: str, outbounds: list[dict]) -> dict:
         "outbounds": outbounds + [{"tag": "direct", "protocol": "freedom"}],
     }
 
+    if local_direct:
+        config["dns"] = _build_client_dns()
+
+    rules = _build_local_routing_rules() if local_direct else []
+
     if len(outbounds) >= 2:
         prefixes = [p for p in ("prem-", "pub-") if any(o["tag"].startswith(p) for o in outbounds)]
         config["burstObservatory"] = {
@@ -534,8 +711,16 @@ def _make_xray_group_config(remarks: str, outbounds: list[dict]) -> dict:
                 "timeout": BURST_PING_TIMEOUT,
             },
         }
+        rules.append(
+            {
+                "type": "field",
+                "network": "tcp,udp",
+                "balancerTag": "auto-balancer",
+            }
+        )
         config["routing"] = {
-            "domainStrategy": "AsIs",
+            "domainMatcher": "hybrid",
+            "domainStrategy": "IPIfNonMatch",
             "balancers": [
                 {
                     "tag": "auto-balancer",
@@ -556,24 +741,20 @@ def _make_xray_group_config(remarks: str, outbounds: list[dict]) -> dict:
                     },
                 }
             ],
-            "rules": [
-                {
-                    "type": "field",
-                    "network": "tcp,udp",
-                    "balancerTag": "auto-balancer",
-                }
-            ],
+            "rules": rules,
         }
     else:
+        rules.append(
+            {
+                "type": "field",
+                "network": "tcp,udp",
+                "outboundTag": outbounds[0]["tag"],
+            }
+        )
         config["routing"] = {
-            "domainStrategy": "AsIs",
-            "rules": [
-                {
-                    "type": "field",
-                    "network": "tcp,udp",
-                    "outboundTag": outbounds[0]["tag"],
-                }
-            ],
+            "domainMatcher": "hybrid",
+            "domainStrategy": "IPIfNonMatch",
+            "rules": rules,
         }
 
     return config
@@ -715,6 +896,10 @@ def build_xray_flat_payload(items: Iterable[tuple[NodeInbound, str]]) -> str:
         if outbound is None:
             continue
         configs.append(
-            _make_xray_group_config(remarks=_flat_remark(inbound), outbounds=[outbound])
+            _make_xray_group_config(
+                remarks=_flat_remark(inbound),
+                outbounds=[outbound],
+                local_direct=False,
+            )
         )
     return json.dumps(configs, ensure_ascii=False)

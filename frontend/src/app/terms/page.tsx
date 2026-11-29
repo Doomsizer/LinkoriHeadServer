@@ -1,8 +1,15 @@
-
+import type { Metadata } from "next";
 import Link from "next/link";
 import { fetchLegalDocs } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Пользовательское соглашение — Linkori",
+  description:
+    "Условия использования приватного прокси-сервиса Linkori: тарифы, лимит устройств, оплата, возвраты и ответственность. Актуальная редакция — linkori.org/terms.",
+  alternates: { canonical: "/terms" },
+};
 
 export default async function TermsPage() {
   const docs = await fetchLegalDocs();

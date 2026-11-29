@@ -346,7 +346,25 @@ class HappXrayPayloadTests(TestCase):
         germany = next(c for c in configs if c["remarks"] == "🇩🇪 Германия")
         self.assertNotIn("burstObservatory", germany)
         self.assertNotIn("balancers", germany["routing"])
-        self.assertEqual(germany["routing"]["rules"][0]["outboundTag"], "prem-0")
+
+        rules = germany["routing"]["rules"]
+        proxy_idx = next(i for i, rule in enumerate(rules) if rule.get("outboundTag") == "prem-0")
+        direct_idx = [i for i, rule in enumerate(rules) if rule.get("outboundTag") == "direct"]
+        self.assertTrue(direct_idx)
+        self.assertLess(max(direct_idx), proxy_idx)
+
+    def test_local_direct_rules_come_before_balancer(self):
+        auto = self._payload()[0]
+        dns = auto["dns"]
+        self.assertEqual(dns["queryStrategy"], "UseIPv4")
+        self.assertTrue(dns["servers"][0]["skipFallback"])
+        self.assertEqual(dns["servers"][0]["address"], "localhost")
+
+        rules = auto["routing"]["rules"]
+        balancer_idx = next(i for i, rule in enumerate(rules) if "balancerTag" in rule)
+        direct_idx = [i for i, rule in enumerate(rules) if rule.get("outboundTag") == "direct"]
+        self.assertTrue(direct_idx)
+        self.assertLess(max(direct_idx), balancer_idx)
 
 
 @override_settings(
@@ -409,6 +427,7 @@ class AdminTestSubscriptionTests(TestCase):
             self.assertNotIn("burstObservatory", config)
             self.assertNotIn("observatory", config)
             self.assertNotIn("balancers", config["routing"])
+            self.assertNotIn("dns", config)
             self.assertEqual(config["routing"]["rules"][0]["outboundTag"], "proxy")
             self.assertIn("198.51.100.40", config["remarks"])
 
