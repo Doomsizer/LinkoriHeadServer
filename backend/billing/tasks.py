@@ -28,51 +28,75 @@ def provision_subscription_to_panels(subscription_id: str):
         expires_at_ms=expires_ms,
         enable=sub.is_valid_now(),
         total_gb_bytes=sub.traffic_limit_bytes,
+        # limitIp на панели = лимит устройств из подписки/тарифа, без хардкода.
+        limit_ip=sub.max_devices,
     )
     if result["errors"]:
         logger.warning("Ошибки провижининга подписки %s: %s", subscription_id, result["errors"])
 
 
-@shared_task(ignore_result=True)
-def provision_active_subscriptions_to_node(node_id: int):
+def collect_subscription_entries(only_active: bool = True, now=None) -> list[dict]:
+    """
+    Собирает по одному клиенту на пользователя: один panel-клиент (tg_<id>)
+    используется всеми его подписками.
+
+    only_active=True — только действующие подписки (обычная досинка ноды).
+    only_active=False — все пользователи, у которых когда-либо была подписка
+    (разовый бэкфилл: лимит IP и отключение истекших клиентов).
+    """
+    now = now or timezone.now()
+    subs = Subscription.objects.select_related("user").order_by("user_id", "-expires_at")
+    if only_active:
+        subs = subs.filter(status=Subscription.Status.ACTIVE, expires_at__gt=now)
+    else:
+        subs = subs.exclude(status=Subscription.Status.REVOKED)
+
+    by_user: dict[int, dict] = {}
+    for sub in subs:
+        is_valid = sub.is_valid_now(now)
+        if only_active and not is_valid:
+            continue
+
+        uid = sub.user_id
+        cur_ms = int(sub.expires_at.timestamp() * 1000)
+        entry = by_user.get(uid)
+        if entry is None:
+            entry = {
+                "user": sub.user,
+                "expires_at_ms": cur_ms,
+                "total_gb_bytes": int(sub.traffic_limit_bytes),
+                "limit_ip": int(sub.max_devices or 0),
+                "enable": is_valid,
+            }
+            by_user[uid] = entry
+            continue
+
+        entry["enable"] = entry["enable"] or is_valid
+        # Клиент на панели один на все подписки пользователя: не сужаем лимит.
+        entry["limit_ip"] = max(entry["limit_ip"], int(sub.max_devices or 0))
+        # Срок и трафик берем у самой длинной действующей подписки.
+        if is_valid and cur_ms >= entry["expires_at_ms"]:
+            entry["expires_at_ms"] = cur_ms
+            entry["total_gb_bytes"] = int(sub.traffic_limit_bytes)
+        elif not entry["enable"] and cur_ms > entry["expires_at_ms"]:
+            entry["expires_at_ms"] = cur_ms
+            entry["total_gb_bytes"] = int(sub.traffic_limit_bytes)
+
+    return list(by_user.values())
+
+
+def _provision_node(node_id: int, entries: list[dict]) -> None:
     from nodes.models import VpnNode
 
     node = VpnNode.objects.filter(id=node_id, is_enabled=True).first()
-    if node is None or not node.panel_api_token.strip():
-        return
-
-    now = timezone.now()
-    active_subs = (
-        Subscription.objects.select_related("user")
-        .filter(status=Subscription.Status.ACTIVE, expires_at__gt=now)
-        .order_by("user_id", "-expires_at")
-    )
-
-    by_user: dict[int, dict] = {}
-    for sub in active_subs:
-        if not sub.is_valid_now(now):
-            continue
-        uid = sub.user_id
-        cur_ms = int(sub.expires_at.timestamp() * 1000)
-        if uid not in by_user:
-            by_user[uid] = {
-                "user": sub.user,
-                "expires_at_ms": cur_ms,
-                "total_gb_bytes": sub.traffic_limit_bytes,
-            }
-        else:
-            if cur_ms > by_user[uid]["expires_at_ms"]:
-                by_user[uid]["expires_at_ms"] = cur_ms
-            if sub.traffic_limit_bytes == 0:
-                by_user[uid]["total_gb_bytes"] = 0
-
-    if not by_user:
+    if node is None or not node.panel_api_token.strip() or not entries:
         return
 
     try:
-        res = sync_active_subscriptions_to_node(node=node, entries=list(by_user.values()))
+        res = sync_active_subscriptions_to_node(node=node, entries=entries)
         logger.info(
-            "Провижининг активных подписок на ноду %s: добавлено=%s, обновлено=%s, допривязано=%s, ошибок=%s",
+            "Провижининг подписок на ноду %s: добавлено=%s, обновлено=%s, "
+            "допривязано=%s, ошибок=%s",
             node.name,
             res["added"],
             res["updated"],
@@ -81,6 +105,18 @@ def provision_active_subscriptions_to_node(node_id: int):
         )
     except XuiSyncError as exc:
         logger.warning("Ошибка провижининга подписок на ноду %s: %s", node.name, exc)
+
+
+@shared_task(ignore_result=True)
+def provision_active_subscriptions_to_node(node_id: int):
+    """Досинка всех действующих подписчиков на ноду (запускается при добавлении ноды)."""
+    _provision_node(node_id, collect_subscription_entries(only_active=True))
+
+
+@shared_task(ignore_result=True)
+def provision_all_subscriptions_to_node(node_id: int):
+    """Полная досинка: все пользователи с подписками, включая истекшие (бэкфилл limitIp)."""
+    _provision_node(node_id, collect_subscription_entries(only_active=False))
 
 
 @shared_task(ignore_result=True)
@@ -114,6 +150,8 @@ def expire_overdue_subscriptions():
             expires_at_ms=expires_ms,
             enable=False,
             total_gb_bytes=sample_sub.traffic_limit_bytes,
+            # Клиент выключается, но лимит не раздуваем до "безлимита".
+            limit_ip=sample_sub.max_devices,
         )
 
 

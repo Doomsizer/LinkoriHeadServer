@@ -1,4 +1,5 @@
 from django.contrib import admin, messages
+from django.db import transaction
 
 from .models import NodeInbound, VpnNode
 from .xui_sync import XuiSyncError, sync_node_inbounds
@@ -64,12 +65,11 @@ class VpnNodeAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
+        # Пользователей на панель докидывает post_save-сигнал (nodes.signals)
+        # после коммита транзакции, отдельное действие в админке не требуется.
         if obj.is_enabled and obj.panel_api_token.strip():
             try:
                 res = sync_node_inbounds(obj)
-                from billing.tasks import provision_active_subscriptions_to_node
-
-                provision_active_subscriptions_to_node.delay(obj.id)
                 self.message_user(
                     request,
                     (
@@ -77,7 +77,7 @@ class VpnNodeAdmin(admin.ModelAdmin):
                         f"создано {res.created}, обновлено {res.updated}, "
                         f"отключено {res.disabled}, пропущено {res.skipped}. "
                         f"Админ-UUID: {res.probe_uuid or '-'}. "
-                        f"Активные подписки поставлены в очередь на досинку."
+                        f"Пользователи действующих подписок синхронизируются автоматически."
                     ),
                     level=messages.SUCCESS,
                 )
@@ -114,13 +114,16 @@ class VpnNodeAdmin(admin.ModelAdmin):
                     level=messages.ERROR,
                 )
 
-    @admin.action(description="Выдать доступ активным подпискам на выбранные ноды")
+    @admin.action(description="Принудительно досинхронизировать пользователей на выбранные ноды")
     def provision_active_subs_to_nodes(self, request, queryset):
         from billing.tasks import provision_active_subscriptions_to_node
 
         count = 0
         for node in queryset.filter(is_enabled=True):
-            provision_active_subscriptions_to_node.delay(node.id)
+            node_id = node.id
+            transaction.on_commit(
+                lambda node_id=node_id: provision_active_subscriptions_to_node.delay(node_id)
+            )
             count += 1
         self.message_user(
             request,
@@ -162,4 +165,7 @@ class NodeInboundAdmin(admin.ModelAdmin):
         if obj.is_enabled and obj.node.is_enabled:
             from billing.tasks import provision_active_subscriptions_to_node
 
-            provision_active_subscriptions_to_node.delay(obj.node_id)
+            node_id = obj.node_id
+            transaction.on_commit(
+                lambda: provision_active_subscriptions_to_node.delay(node_id)
+            )

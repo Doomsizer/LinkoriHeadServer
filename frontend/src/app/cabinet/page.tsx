@@ -49,7 +49,6 @@ export default function CabinetPage() {
   const router = useRouter();
   const [data, setData] = useState<MeResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [netMode, setNetMode] = useState<"all" | "lte" | "wifi">("all");
 
   const [paymentBanner, setPaymentBanner] = useState<{
     type: "pending" | "paid" | "failed";
@@ -288,9 +287,7 @@ export default function CabinetPage() {
   }
 
   const sub = data.active_subscription;
-  const baseSubUrl = sub ? `https://sub.linkori.org/${sub.sub_token}` : null;
-  const activeSubUrl =
-    baseSubUrl && netMode !== "all" ? `${baseSubUrl}/${netMode}` : baseSubUrl;
+  const activeSubUrl = sub ? `https://sub.linkori.org/${sub.sub_token}` : null;
   const refShareUrl = `https://linkori.org/?ref=${data.user.referral_code}`;
 
   return (
@@ -425,45 +422,6 @@ export default function CabinetPage() {
                 <span className="font-semibold text-[#efeaff]">
                   {data.devices_count} / {sub.max_devices}
                 </span>
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-2 text-xs text-[#9e96cc]">Профиль сети для ссылки подключения:</div>
-              <div className="inline-flex flex-wrap gap-1 rounded-[14px] border border-[#8b5cf6]/25 bg-[#0d0720] p-1">
-                <button
-                  type="button"
-                  onClick={() => setNetMode("all")}
-                  className={`rounded-[10px] px-3.5 py-1.5 text-xs font-bold transition ${
-                    netMode === "all"
-                      ? "bg-[#7ae9eb] text-[#120b28]"
-                      : "text-[#9e96cc] hover:text-[#efeaff]"
-                  }`}
-                >
-                  Общая (все сети)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNetMode("lte")}
-                  className={`rounded-[10px] px-3.5 py-1.5 text-xs font-bold transition ${
-                    netMode === "lte"
-                      ? "bg-[#7ae9eb] text-[#120b28]"
-                      : "text-[#9e96cc] hover:text-[#efeaff]"
-                  }`}
-                >
-                  LTE (мобильная)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNetMode("wifi")}
-                  className={`rounded-[10px] px-3.5 py-1.5 text-xs font-bold transition ${
-                    netMode === "wifi"
-                      ? "bg-[#7ae9eb] text-[#120b28]"
-                      : "text-[#9e96cc] hover:text-[#efeaff]"
-                  }`}
-                >
-                  Wi-Fi (домашняя)
-                </button>
               </div>
             </div>
 

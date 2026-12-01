@@ -5,9 +5,9 @@ import { fetchLegalDocs } from "@/lib/api";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Пользовательское соглашение — Linkori",
+  title: "Пользовательское соглашение — Linkori VPN",
   description:
-    "Условия использования приватного прокси-сервиса Linkori: тарифы, лимит устройств, оплата, возвраты и ответственность. Актуальная редакция — linkori.org/terms.",
+    "Условия использования VPN-сервиса Linkori: тарифы, лимит устройств, оплата, возвраты и ответственность. Актуальная редакция — linkori.org/terms.",
   alternates: { canonical: "/terms" },
 };
 
@@ -16,7 +16,7 @@ export default async function TermsPage() {
   const title = docs?.terms_of_service.title || "Пользовательское соглашение";
   const text =
     docs?.terms_of_service.text ||
-    "Пользовательское соглашение сервиса Linkori (linkori.org). Использование приватного прокси-сервиса лежит полностью на Пользователе. Поддержка: support@linkori.org, @Linkorisupport. Бот: @linkoribot.";
+    "Пользовательское соглашение сервиса Linkori VPN (linkori.org). Использование VPN-сервиса лежит полностью на Пользователе. Поддержка: support@linkori.org, @Linkorisupport. Бот: @linkoribot.";
 
   return (
     <section className="mx-auto max-w-4xl px-4 py-14">

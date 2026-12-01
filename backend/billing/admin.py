@@ -1,7 +1,14 @@
 from django.contrib import admin
+from django.db import transaction
 
 from .models import Payment, Plan, ReferralReward, Subscription, SubscriptionDevice
 from .tasks import provision_subscription_to_panels
+
+
+def _queue_provision(sub_id):
+    """Ставит досинку подписки в очередь после коммита, иначе воркер увидит старые данные."""
+    sub_id_str = str(sub_id)
+    transaction.on_commit(lambda: provision_subscription_to_panels.delay(sub_id_str))
 
 
 @admin.register(Plan)
@@ -67,7 +74,7 @@ class SubscriptionAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
-        provision_subscription_to_panels.delay(str(obj.id))
+        _queue_provision(obj.id)
 
     @admin.display(description="Устройств")
     def devices_count(self, obj):
@@ -78,21 +85,21 @@ class SubscriptionAdmin(admin.ModelAdmin):
         ids = list(queryset.values_list("id", flat=True))
         queryset.update(status=Subscription.Status.ACTIVE)
         for sub_id in ids:
-            provision_subscription_to_panels.delay(str(sub_id))
+            _queue_provision(sub_id)
 
     @admin.action(description="Приостановить выбранные подписки")
     def mark_suspended(self, request, queryset):
         ids = list(queryset.values_list("id", flat=True))
         queryset.update(status=Subscription.Status.SUSPENDED)
         for sub_id in ids:
-            provision_subscription_to_panels.delay(str(sub_id))
+            _queue_provision(sub_id)
 
     @admin.action(description="Отозвать выбранные подписки")
     def mark_revoked(self, request, queryset):
         ids = list(queryset.values_list("id", flat=True))
         queryset.update(status=Subscription.Status.REVOKED)
         for sub_id in ids:
-            provision_subscription_to_panels.delay(str(sub_id))
+            _queue_provision(sub_id)
 
 
 @admin.register(SubscriptionDevice)

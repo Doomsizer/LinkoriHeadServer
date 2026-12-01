@@ -35,7 +35,6 @@ logger = logging.getLogger(__name__)
 
 HWID_REGEX = re.compile(r"^[a-zA-Z0-9=_-]{8,128}$")
 
-MAX_ITEMS_PER_NETWORK_SUB = 30
 MAX_ITEMS_GENERAL_SUB = 40
 TAIL_EXTRA_COUNTRIES_COUNT = 5
 MAX_PUBLIC_PER_COUNTRY_IN_XRAY = 8
@@ -97,16 +96,8 @@ def is_clash_yaml_client(request, user_agent: str) -> bool:
     return any(marker in ua for marker in ("prizrak", "mihomo", "clash", "stash"))
 
 
-def build_subscription_headers(
-    subscription: Subscription,
-    network_type: str | None = None,
-) -> dict[str, str]:
+def build_subscription_headers(subscription: Subscription) -> dict[str, str]:
     title = settings.SUB_PROFILE_TITLE
-    if network_type == "lte":
-        title = f"{title} LTE"
-    elif network_type == "wifi":
-        title = f"{title} Wi-Fi"
-
     title_b64 = base64.b64encode(title.encode("utf-8")).decode("ascii")
     expire_ts = int(subscription.expires_at.timestamp())
     userinfo = (
@@ -166,13 +157,8 @@ def resolve_probe_xray_uuid(inbound: NodeInbound) -> str:
     return str(extra.get("probe_xray_uuid") or node_uuid or fallback or "").strip()
 
 
-def build_admin_test_headers(network_type: str | None = None) -> dict[str, str]:
+def build_admin_test_headers() -> dict[str, str]:
     title = f"{settings.SUB_PROFILE_TITLE} TEST"
-    if network_type == "lte":
-        title = f"{title} LTE"
-    elif network_type == "wifi":
-        title = f"{title} Wi-Fi"
-
     title_b64 = base64.b64encode(title.encode("utf-8")).decode("ascii")
     return {
         "profile-title": f"base64:{title_b64}",
@@ -202,7 +188,7 @@ def _inbound_protocol_family(inbound: NodeInbound) -> str:
     return inbound.protocol
 
 
-def _select_live_inbounds(network_type: str | None) -> list[NodeInbound]:
+def _select_live_inbounds() -> list[NodeInbound]:
     inbounds = list(
         NodeInbound.objects.select_related("node").filter(
             is_enabled=True,
@@ -212,11 +198,7 @@ def _select_live_inbounds(network_type: str | None) -> list[NodeInbound]:
 
     def inbound_sort_key(inb: NodeInbound):
         tier, c_prio, c_code = get_country_rank(inb.node.country_code)
-        lat = (
-            inb.lte_latency_ms
-            if network_type == "lte"
-            else (inb.wifi_latency_ms if network_type == "wifi" else inb.last_latency_ms)
-        )
+        lat = inb.last_latency_ms
         return (
             tier,
             c_prio,
@@ -284,7 +266,7 @@ def _pick_diverse(
     return chosen_list, remaining
 
 
-def _get_public_candidates(network_type: str | None) -> list[dict]:
+def _get_public_candidates() -> list[dict]:
     own_endpoint_keys: set[tuple[str, str, int]] = set()
     for inb in NodeInbound.objects.select_related("node").filter(
         is_enabled=True,
@@ -295,10 +277,6 @@ def _get_public_candidates(network_type: str | None) -> list[dict]:
         own_endpoint_keys.add((fam, str(inb.node.ip_address).lower(), int(inb.connect_port)))
 
     qs = WorkingPublicConfig.objects.filter(is_active=True).order_by("id")
-    if network_type == "lte":
-        qs = qs.filter(source="lte")
-    elif network_type == "wifi":
-        qs = qs.filter(source="wifi")
 
     candidates_by_hash: dict[str, dict] = {}
     for cfg in qs:
@@ -330,12 +308,12 @@ def _get_public_candidates(network_type: str | None) -> list[dict]:
     return list(candidates_by_hash.values())
 
 
-def _select_grouped_public_items_for_xray(network_type: str | None) -> list[dict]:
+def _select_grouped_public_items_for_xray() -> list[dict]:
     """
     Для Happ/INCY берем ВСЕ доступные страны и до MAX_PUBLIC_PER_COUNTRY_IN_XRAY (15)
     разнообразных серверов (по протоколам и источникам) внутри каждой страны.
     """
-    pool = _get_public_candidates(network_type)
+    pool = _get_public_candidates()
     if not pool:
         return []
 
@@ -355,11 +333,11 @@ def _select_grouped_public_items_for_xray(network_type: str | None) -> list[dict
     return result
 
 
-def _select_working_public_uris(network_type: str | None, quota: int) -> list[str]:
+def _select_working_public_uris(quota: int) -> list[str]:
     if quota <= 0:
         return []
 
-    pool = _get_public_candidates(network_type)
+    pool = _get_public_candidates()
     if not pool:
         return []
 
@@ -411,7 +389,6 @@ def _select_working_public_uris(network_type: str | None, quota: int) -> list[st
 
 class SubscriptionOpenAppView(View):
     http_method_names = ["get", "head"]
-    network_type: str | None = None
 
     def get(self, request, sub_token: str, app_name: str):
         app_entry = DEEPLINK_SCHEMES.get(app_name.lower())
@@ -424,11 +401,7 @@ class SubscriptionOpenAppView(View):
             return HttpResponse(status=404)
 
         app_label, template_uri = app_entry
-        net = self.network_type or request.GET.get("net", "").lower().strip()
-        if net in ("lte", "wifi"):
-            sub_url = f"https://{settings.SUB_GATEWAY_HOST}/{sub_token}/{net}"
-        else:
-            sub_url = f"https://{settings.SUB_GATEWAY_HOST}/{sub_token}"
+        sub_url = f"https://{settings.SUB_GATEWAY_HOST}/{sub_token}"
 
         deeplink = template_uri.format(sub_url=sub_url)
         response = render(
@@ -447,13 +420,8 @@ class SubscriptionOpenAppView(View):
 
 class SubscriptionGatewayView(View):
     http_method_names = ["get", "head"]
-    network_type: str | None = None
 
     def get(self, request, sub_token: str):
-        net = self.network_type or request.GET.get("net", "").lower().strip()
-        if net not in ("lte", "wifi"):
-            net = None
-
         is_admin_test = is_admin_test_token(sub_token)
 
         subscription = None
@@ -467,7 +435,6 @@ class SubscriptionGatewayView(View):
         # 1. Отсекаем браузеры красивой страницей без конфигов серверов
         if is_browser_request(request):
             base_sub_url = f"https://{settings.SUB_GATEWAY_HOST}/{sub_token}"
-            prefix = f"{base_sub_url}/{net}" if net else base_sub_url
             context = {
                 "sub_exists": subscription is not None or is_admin_test,
                 "web_url": settings.SUB_WEB_URL,
@@ -484,13 +451,11 @@ class SubscriptionGatewayView(View):
                         subscription.expires_at.strftime("%d.%m.%Y") if subscription else ""
                     )
                 ),
-                "sub_url": prefix,
-                "sub_lte_url": f"{base_sub_url}/lte",
-                "sub_wifi_url": f"{base_sub_url}/wifi",
-                "open_happ_url": f"{prefix}/open/happ",
-                "open_v2raytun_url": f"{prefix}/open/v2raytun",
-                "open_incy_url": f"{prefix}/open/incy",
-                "open_prizrakbox_url": f"{prefix}/open/prizrakbox",
+                "sub_url": base_sub_url,
+                "open_happ_url": f"{base_sub_url}/open/happ",
+                "open_v2raytun_url": f"{base_sub_url}/open/v2raytun",
+                "open_incy_url": f"{base_sub_url}/open/incy",
+                "open_prizrakbox_url": f"{base_sub_url}/open/prizrakbox",
             }
             response = render(
                 request,
@@ -503,7 +468,7 @@ class SubscriptionGatewayView(View):
 
         # 2. Админская/тестовая подписка: все серверы плоским списком, без balancer
         if is_admin_test:
-            return self._admin_test_response(request, network_type=net)
+            return self._admin_test_response(request)
 
         # 3. Токен не найден
         if subscription is None:
@@ -521,7 +486,7 @@ class SubscriptionGatewayView(View):
         # 4. Проверяем активность подписки, срок действия и лимит трафика
         if not subscription.is_valid_now(timezone.now()):
             response = HttpResponse(status=403)
-            for k, v in build_subscription_headers(subscription, network_type=net).items():
+            for k, v in build_subscription_headers(subscription).items():
                 response[k] = v
             response["Cache-Control"] = "no-store"
             return response
@@ -592,46 +557,40 @@ class SubscriptionGatewayView(View):
         # 6. Happ/INCY — сгруппированный Xray JSON с leastLoad + costs,
         #    PrizrakBox и mihomo-совместимые — YAML с url-test/fallback и RU-direct,
         #    остальные — компактный base64 со ссылками.
-        inbounds = _select_live_inbounds(network_type=net)
+        inbounds = _select_live_inbounds()
         if is_xray_json_client(request, user_agent):
-            grouped_public = _select_grouped_public_items_for_xray(network_type=net)
+            grouped_public = _select_grouped_public_items_for_xray()
             payload = build_xray_country_grouped_payload(
                 subscription=subscription,
                 inbounds=inbounds,
                 public_items=grouped_public,
-                network_type=net,
             )
             content_type = "application/json; charset=utf-8"
         elif is_clash_yaml_client(request, user_agent):
             public_quota = max(0, MAX_CLASH_PROXIES - len(inbounds))
-            public_uris = _select_working_public_uris(network_type=net, quota=public_quota)
+            public_uris = _select_working_public_uris(quota=public_quota)
             payload = build_clash_yaml_payload(
                 subscription=subscription,
                 inbounds=inbounds,
                 extra_uris=public_uris,
-                network_type=net,
             )
             content_type = "application/yaml; charset=utf-8"
         else:
-            max_items = MAX_ITEMS_PER_NETWORK_SUB if net in ("lte", "wifi") else MAX_ITEMS_GENERAL_SUB
-            max_real_servers = max_items - 1
+            max_real_servers = MAX_ITEMS_GENERAL_SUB - 1
             trimmed_inbounds = inbounds[:max_real_servers]
             public_quota = max(0, max_real_servers - len(trimmed_inbounds))
-            public_uris = _select_working_public_uris(network_type=net, quota=public_quota)
+            public_uris = _select_working_public_uris(quota=public_quota)
             payload = build_subscription_payload(
                 subscription=subscription,
                 inbounds=trimmed_inbounds,
                 device_os=device_os,
                 user_agent=user_agent,
-                network_type=net,
                 extra_uris=public_uris,
             )
             content_type = "text/plain; charset=utf-8"
 
         response = HttpResponse(payload, content_type=content_type, status=200)
-        for header_name, header_value in build_subscription_headers(
-            subscription, network_type=net
-        ).items():
+        for header_name, header_value in build_subscription_headers(subscription).items():
             response[header_name] = header_value
         if content_type.startswith("application/yaml"):
             # Клиенты Clash/Mihomo часто ориентируются на расширение при импорте файла.
@@ -639,7 +598,7 @@ class SubscriptionGatewayView(View):
         response["Cache-Control"] = "no-store, no-cache, must-revalidate"
         return response
 
-    def _admin_test_response(self, request, network_type: str | None) -> HttpResponse:
+    def _admin_test_response(self, request) -> HttpResponse:
         """
         Админская/тестовая подписка: все включенные серверы, каждый отдельным Xray JSON
         конфигом, без burstObservatory и без balancer. Нужна для тестов и дополнительного
@@ -650,7 +609,7 @@ class SubscriptionGatewayView(View):
         трафик пользователей. Ни HWID, ни срок действия, ни лимит устройств не проверяются.
         """
         user_agent = request.headers.get("User-Agent", "").strip()[:255]
-        inbounds = _select_live_inbounds(network_type=network_type)
+        inbounds = _select_live_inbounds()
 
         items: list[tuple[NodeInbound, str]] = []
         for inbound in inbounds:
@@ -680,9 +639,7 @@ class SubscriptionGatewayView(View):
             content_type = "text/plain; charset=utf-8"
 
         response = HttpResponse(payload, content_type=content_type, status=200)
-        for header_name, header_value in build_admin_test_headers(
-            network_type=network_type
-        ).items():
+        for header_name, header_value in build_admin_test_headers().items():
             response[header_name] = header_value
         response["Cache-Control"] = "no-store, no-cache, must-revalidate"
         return response

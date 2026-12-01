@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 import httpx
 from django.db import transaction
+from django.utils import timezone
 
 from .models import NodeInbound, VpnNode
 
@@ -62,6 +63,45 @@ def _build_auth_headers(node: VpnNode) -> dict[str, str]:
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
     }
+
+
+def _client_limit_ip(client_data: dict) -> int:
+    """3x-ui возвращает limitIp то числом, то строкой, то null."""
+    try:
+        return int(client_data.get("limitIp") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def resolve_client_limit_ip(user, now=None) -> int | None:
+    """
+    Лимит уникальных IP для клиента 3x-ui берем из активной подписки, а не из константы.
+
+    Один panel-клиент (tg_<id>) используется всеми подписками пользователя, поэтому
+    берем максимум среди активных: дополнительная подписка не должна уменьшать лимит.
+    Если активных подписок нет (например, выключение клиента по истечении), возвращаем
+    лимит последней подписки и никогда не расширяем его до 0.
+    """
+    from billing.models import Subscription
+
+    now = now or timezone.now()
+    active_values = list(
+        Subscription.objects.filter(
+            user=user,
+            status=Subscription.Status.ACTIVE,
+            expires_at__gt=now,
+        ).values_list("max_devices", flat=True)
+    )
+    if active_values:
+        return max(int(value) for value in active_values if value is not None)
+
+    latest = (
+        Subscription.objects.filter(user=user)
+        .order_by("-expires_at")
+        .values_list("max_devices", flat=True)
+        .first()
+    )
+    return int(latest) if latest else None
 
 
 def _extract_pin_sha256(tls: dict, tls_inner: dict, ext: dict) -> str:
@@ -350,6 +390,7 @@ def _update_xui_client(
     expiry_time_ms: int,
     total_gb_bytes: int,
     tg_id_int: int,
+    limit_ip: int | None = None,
 ):
     email_q = quote(email, safe="")
     # ВАЖНО: в model.Client у 3x-ui поле для UUID называется "id" (строка UUID)
@@ -364,7 +405,10 @@ def _update_xui_client(
     merged_client["expiryTime"] = int(expiry_time_ms)
     merged_client["totalGB"] = int(total_gb_bytes)
     merged_client["tgId"] = tg_id_int
-    merged_client.setdefault("limitIp", 0)
+    if limit_ip is not None:
+        merged_client["limitIp"] = int(limit_ip)
+    else:
+        merged_client.setdefault("limitIp", 0)
 
     update_url = f"{base_url}/panel/api/clients/update/{email_q}"
     try:
@@ -378,6 +422,15 @@ def _update_xui_client(
         raise XuiSyncError(
             f"3x-ui отклонила clients/update ({email}) на «{node_name}»: "
             f"{upd_data.get('msg', 'unknown')}"
+        )
+
+    # Проверяем, что панель действительно сохранила лимит IP, а не проигнорировала поле.
+    updated_obj, _ = _get_xui_client(client, base_url, headers, node_name, email)
+    updated_client = (updated_obj or {}).get("client") or {}
+    if limit_ip is not None and _client_limit_ip(updated_client) != int(limit_ip):
+        raise XuiSyncError(
+            f"3x-ui не сохранила limitIp={int(limit_ip)} для {email} на «{node_name}»: "
+            f"получено {_client_limit_ip(updated_client)}"
         )
 
 
@@ -458,6 +511,7 @@ def ensure_probe_admin_client_on_panel(
                         expiry_time_ms=0,
                         total_gb_bytes=0,
                         tg_id_int=0,
+                        limit_ip=0,
                     )
             return admin_uuid
 
@@ -495,6 +549,7 @@ def ensure_probe_admin_client_on_panel(
                 expiry_time_ms=0,
                 total_gb_bytes=0,
                 tg_id_int=0,
+                limit_ip=0,
             )
 
         missing_ids = [i for i in target_inbound_ids if i not in existing_inbound_ids]
@@ -601,11 +656,17 @@ def _sync_single_user_on_open_client(
     expires_at_ms: int = 0,
     enable: bool = True,
     total_gb_bytes: int = 0,
+    limit_ip: int | None = None,
 ) -> dict:
     user_uuid = str(user.xray_uuid)
     tg_id_int = int(user.telegram_id) if user.telegram_id else 0
     client_email = f"tg_{user.telegram_id}" if user.telegram_id else f"user_{user.id}"
     email_q = quote(client_email, safe="")
+    # Явное значение из подписки приоритетнее; если его не передали — берем из БД.
+    target_limit_ip = limit_ip if limit_ip is not None else resolve_client_limit_ip(user)
+    # limitIp=0 в 3x-ui означает "без ограничений", поэтому нулевой лимит подписки
+    # поднимаем до 1: сырую ссылку нельзя будет использовать с любого числа IP.
+    target_limit_ip = max(1, int(target_limit_ip or 0))
 
     existing_obj, existing_inbound_ids = _get_xui_client(
         client, base_url, headers, node.name, client_email
@@ -624,7 +685,7 @@ def _sync_single_user_on_open_client(
                 "flow": client_flow,
                 "totalGB": int(total_gb_bytes),
                 "expiryTime": int(expires_at_ms),
-                "limitIp": 0,
+                "limitIp": int(target_limit_ip),
                 "enable": True,
                 "tgId": tg_id_int,
             },
@@ -651,6 +712,10 @@ def _sync_single_user_on_open_client(
             if (
                 str(cur.get("uuid") or "").lower() != user_uuid.lower()
                 or str(cur.get("flow") or "") != client_flow
+                or (
+                    target_limit_ip is not None
+                    and _client_limit_ip(cur) != int(target_limit_ip)
+                )
             ):
                 _update_xui_client(
                     client=client,
@@ -665,6 +730,7 @@ def _sync_single_user_on_open_client(
                     expiry_time_ms=int(expires_at_ms),
                     total_gb_bytes=int(total_gb_bytes),
                     tg_id_int=tg_id_int,
+                    limit_ip=target_limit_ip,
                 )
 
         return {"added": len(target_inbound_ids), "existing": 0, "attached": 0, "updated": 0}
@@ -679,6 +745,7 @@ def _sync_single_user_on_open_client(
     cur_expiry = int(current_client.get("expiryTime") or 0)
     cur_total = int(current_client.get("totalGB") or 0)
     cur_flow = str(current_client.get("flow") or "")
+    cur_limit_ip = _client_limit_ip(current_client)
 
     needs_update = (
         cur_uuid != user_uuid.lower()
@@ -687,6 +754,7 @@ def _sync_single_user_on_open_client(
         or cur_expiry != int(expires_at_ms)
         or cur_total != int(total_gb_bytes)
         or cur_flow != client_flow
+        or (target_limit_ip is not None and cur_limit_ip != int(target_limit_ip))
     )
 
     updated = 0
@@ -704,6 +772,7 @@ def _sync_single_user_on_open_client(
             expiry_time_ms=int(expires_at_ms),
             total_gb_bytes=int(total_gb_bytes),
             tg_id_int=tg_id_int,
+            limit_ip=target_limit_ip,
         )
         updated = 1
 
@@ -745,6 +814,7 @@ def sync_user_subscription_on_panel(
     expires_at_ms: int = 0,
     enable: bool = True,
     total_gb_bytes: int = 0,
+    limit_ip: int | None = None,
     timeout: float = 10.0,
 ) -> dict:
     base_url = _normalize_panel_base_url(node.panel_url)
@@ -772,6 +842,7 @@ def sync_user_subscription_on_panel(
             expires_at_ms=expires_at_ms,
             enable=enable,
             total_gb_bytes=total_gb_bytes,
+            limit_ip=limit_ip,
         )
 
 
@@ -810,8 +881,9 @@ def sync_active_subscriptions_to_node(
                     client_flow=client_flow,
                     user=entry["user"],
                     expires_at_ms=entry["expires_at_ms"],
-                    enable=True,
+                    enable=bool(entry.get("enable", True)),
                     total_gb_bytes=entry["total_gb_bytes"],
+                    limit_ip=entry.get("limit_ip"),
                 )
                 if res["added"] > 0:
                     added += 1
@@ -830,6 +902,7 @@ def sync_user_subscription_on_all_panels(
     expires_at_ms: int = 0,
     enable: bool = True,
     total_gb_bytes: int = 0,
+    limit_ip: int | None = None,
 ) -> dict:
     nodes = VpnNode.objects.filter(is_enabled=True).order_by("priority", "id")
     total_added = 0
@@ -849,6 +922,7 @@ def sync_user_subscription_on_all_panels(
                 expires_at_ms=expires_at_ms,
                 enable=enable,
                 total_gb_bytes=total_gb_bytes,
+                limit_ip=limit_ip,
             )
             total_added += res["added"]
             total_existing += res["existing"]

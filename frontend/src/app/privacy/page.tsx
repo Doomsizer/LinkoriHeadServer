@@ -5,9 +5,9 @@ import { fetchLegalDocs } from "@/lib/api";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Политика конфиденциальности — Linkori",
+  title: "Политика конфиденциальности — Linkori VPN",
   description:
-    "Как Linkori обрабатывает данные: Telegram ID, email и технические данные подключения. Без инспекции трафика. Связь: support@linkori.org, @Linkorisupport.",
+    "Как Linkori VPN обрабатывает данные: Telegram ID, email и технические данные подключения. Без инспекции трафика. Поддержка: support@linkori.org, @Linkorisupport.",
   alternates: { canonical: "/privacy" },
 };
 
@@ -16,7 +16,7 @@ export default async function PrivacyPage() {
   const title = docs?.privacy_policy.title || "Политика конфиденциальности";
   const text =
     docs?.privacy_policy.text ||
-    "Политика конфиденциальности сервиса Linkori (linkori.org). По вопросам обработки данных обращайтесь на support@linkori.org или @Linkorisupport.";
+    "Политика конфиденциальности сервиса Linkori VPN (linkori.org). По вопросам обработки данных обращайтесь на support@linkori.org или @Linkorisupport.";
 
   return (
     <section className="mx-auto max-w-4xl px-4 py-14">

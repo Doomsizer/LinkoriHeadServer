@@ -4,6 +4,7 @@ import uuid
 from datetime import timedelta
 
 from django.test import Client, TestCase, override_settings
+from django.urls import Resolver404, resolve
 from django.utils import timezone
 
 from accounts.models import User
@@ -87,6 +88,14 @@ class SubGatewayTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn("text/html", res["Content-Type"])
         self.assertNotIn(str(self.sub.xray_uuid), res.content.decode())
+
+    def test_legacy_lte_and_wifi_routes_are_removed(self):
+        for suffix in ("/lte", "/wifi", "/lte/open/happ", "/wifi/open/happ"):
+            with self.assertRaises(Resolver404, msg=suffix):
+                resolve(
+                    f"/{self.sub.sub_token}{suffix}",
+                    urlconf="config.sub_urls",
+                )
 
     def test_missing_hwid_returns_not_supported_header(self):
         res = self.client.get(

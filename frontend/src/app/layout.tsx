@@ -5,9 +5,9 @@ import { Navbar } from "@/components/Navbar";
 import "./globals.css";
 
 const SITE_URL = "https://linkori.org";
-const SITE_TITLE = "Linkori — приватный прокси-сервис с ключом доступа";
+const SITE_TITLE = "Linkori VPN — приватное подключение и VPN-ключ";
 const SITE_DESCRIPTION =
-  "Защищенное соединение, шифрование в публичном Wi-Fi и персональная ссылка подписки из Telegram-бота. До 10 устройств, безлимитный трафик, VLESS и Hysteria 2.";
+  "Linkori VPN: персональный VPN-ключ из Telegram-бота @linkoribot, до 10 устройств, безлимитный трафик и 15+ стран. Оплата СБП и криптовалютой.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -19,18 +19,28 @@ export const metadata: Metadata = {
     type: "website",
     locale: "ru_RU",
     url: SITE_URL,
-    siteName: "Linkori",
+    siteName: "Linkori VPN",
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
-    images: [{ url: "/icon.png", alt: "Linkori" }],
+    images: [{ url: "/og.jpg", width: 1200, height: 630, alt: "Linkori VPN — VPN-ключ в Telegram" }],
   },
   twitter: {
     card: "summary_large_image",
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
-    images: ["/icon.png"],
+    images: ["/og.jpg"],
   },
-  robots: { index: true, follow: true },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
   icons: {
     icon: "/icon.png",
     shortcut: "/icon.png",
@@ -45,7 +55,8 @@ const SITE_JSON_LD = {
       "@type": "WebSite",
       "@id": `${SITE_URL}/#website`,
       url: SITE_URL,
-      name: "Linkori",
+      name: "Linkori VPN",
+      alternateName: ["Linkori proxy"],
       inLanguage: "ru",
       description: SITE_DESCRIPTION,
       publisher: { "@id": `${SITE_URL}/#organization` },
@@ -53,13 +64,17 @@ const SITE_JSON_LD = {
     {
       "@type": "Organization",
       "@id": `${SITE_URL}/#organization`,
-      name: "Linkori",
+      name: "Linkori VPN",
+      alternateName: ["Linkori", "Linkori proxy"],
       url: SITE_URL,
+      logo: `${SITE_URL}/icon.png`,
+      sameAs: ["https://t.me/linkoribot", "https://t.me/Linkorisupport"],
       email: "support@linkori.org",
       contactPoint: {
         "@type": "ContactPoint",
         contactType: "customer support",
         email: "support@linkori.org",
+        url: "https://t.me/Linkorisupport",
         availableLanguage: ["Russian"],
       },
     },

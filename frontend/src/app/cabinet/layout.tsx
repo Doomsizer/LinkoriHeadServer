@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Личный кабинет — Linkori",
-  description: "Управление ключом доступа, устройствами и подпиской Linkori.",
+  title: "Личный кабинет — Linkori VPN",
+  description: "Управление VPN-ключом, устройствами и подпиской Linkori VPN.",
   alternates: { canonical: "/cabinet" },
   robots: { index: false, follow: false },
 };

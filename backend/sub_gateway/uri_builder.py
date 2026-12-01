@@ -19,8 +19,8 @@ MAX_OUTBOUNDS_PER_CONFIG = 18
 # профиль, поэтому 40+ конфигов дают минутную проверку и жрут память на iOS.
 MAX_XRAY_CONFIGS = 16
 
-# Проба идет через сам прокси (хендшейк + TLS до пробного хоста), поэтому на LTE
-# и до дальних нод ей нужен запас по времени. Цикл проверки = interval * sampling.
+# Проба идет через сам прокси (хендшейк + TLS до пробного хоста), поэтому на
+# мобильных сетях и до дальних нод ей нужен запас по времени. Цикл = interval * sampling.
 BURST_PING_INTERVAL = "15s"
 BURST_PING_SAMPLING = 3
 BURST_PING_TIMEOUT = "5s"
@@ -348,20 +348,12 @@ def build_inbound_uri(
     raise ValueError(f"Неподдерживаемый протокол инбаунда: {protocol}")
 
 
-def _get_inbound_latency(inbound: NodeInbound, network_type: str | None) -> int | None:
-    if network_type == "lte":
-        return inbound.lte_latency_ms if inbound.lte_latency_ms is not None else inbound.last_latency_ms
-    if network_type == "wifi":
-        return inbound.wifi_latency_ms if inbound.wifi_latency_ms is not None else inbound.last_latency_ms
+def _get_inbound_latency(inbound: NodeInbound) -> int | None:
     return inbound.last_latency_ms
 
 
-def _get_inbound_health_rank(inbound: NodeInbound, network_type: str | None) -> int:
-    status = (
-        inbound.lte_health_status
-        if network_type == "lte"
-        else (inbound.wifi_health_status if network_type == "wifi" else inbound.health_status)
-    )
+def _get_inbound_health_rank(inbound: NodeInbound) -> int:
+    status = inbound.health_status
     if status == NodeInbound.HealthStatus.ONLINE:
         return 0
     if status == NodeInbound.HealthStatus.DEGRADED:
@@ -373,24 +365,23 @@ def _get_inbound_health_rank(inbound: NodeInbound, network_type: str | None) -> 
 
 def select_best_inbound(
     inbounds: list[NodeInbound],
-    network_type: str | None = None,
 ) -> tuple[NodeInbound | None, int | None]:
     if not inbounds:
         return None, None
 
     def sort_key(inb: NodeInbound):
-        h_rank = _get_inbound_health_rank(inb, network_type)
-        lat = _get_inbound_latency(inb, network_type)
+        h_rank = _get_inbound_health_rank(inb)
+        lat = _get_inbound_latency(inb)
         return (h_rank, lat is None, lat if lat is not None else 10**9, inb.node.priority, inb.id)
 
     best = min(inbounds, key=sort_key)
-    return best, _get_inbound_latency(best, network_type)
+    return best, _get_inbound_latency(best)
 
 
-def _inbound_preference_key(inbound: NodeInbound, network_type: str | None) -> tuple:
-    latency = _get_inbound_latency(inbound, network_type)
+def _inbound_preference_key(inbound: NodeInbound) -> tuple:
+    latency = _get_inbound_latency(inbound)
     return (
-        _get_inbound_health_rank(inbound, network_type),
+        _get_inbound_health_rank(inbound),
         latency is None,
         latency if latency is not None else 10**9,
         inbound.node.priority,
@@ -403,14 +394,13 @@ def build_subscription_payload(
     inbounds: Iterable[NodeInbound],
     device_os: str = "",
     user_agent: str = "",
-    network_type: str | None = None,
     extra_uris: Iterable[str] = (),
 ) -> str:
     inbound_list = list(inbounds)
     public_uris = [u.strip() for u in extra_uris if u and u.strip()]
     uris: list[str] = []
 
-    best_inbound, _ = select_best_inbound(inbound_list, network_type=network_type)
+    best_inbound, _ = select_best_inbound(inbound_list)
     if best_inbound is not None:
         uris.append(
             build_inbound_uri(
@@ -776,7 +766,6 @@ def build_xray_country_grouped_payload(
     subscription: Subscription,
     inbounds: Iterable[NodeInbound],
     public_items: Iterable[dict],
-    network_type: str | None = None,
 ) -> str:
     """
     Собирает массив Xray JSON для Happ / INCY:
@@ -794,7 +783,7 @@ def build_xray_country_grouped_payload(
     # поэтому пока balancer не набрал статистику, трафик идет через заведомо живой сервер.
     ordered_inbounds = sorted(
         inbound_list,
-        key=lambda inb: _inbound_preference_key(inb, network_type),
+        key=lambda inb: _inbound_preference_key(inb),
     )
     prem_outbounds_all: list[dict] = []
     for idx, inb in enumerate(ordered_inbounds):
@@ -1180,7 +1169,6 @@ def build_clash_yaml_payload(
     subscription: Subscription,
     inbounds: Iterable[NodeInbound],
     extra_uris: Iterable[str] = (),
-    network_type: str | None = None,
     local_direct: bool = True,
 ) -> str:
     """
@@ -1190,7 +1178,7 @@ def build_clash_yaml_payload(
     inbound_list = list(inbounds)
     ordered = sorted(
         inbound_list,
-        key=lambda inb: _inbound_preference_key(inb, network_type),
+        key=lambda inb: _inbound_preference_key(inb),
     )
 
     proxies: list[dict] = []

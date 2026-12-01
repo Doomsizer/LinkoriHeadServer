@@ -120,26 +120,6 @@
             border: 1px solid rgba(122, 233, 235, 0.3);
         }
         .btn-app:hover { background: rgba(122, 233, 235, 0.18); }
-        .sub-variants {
-            margin-top: 10px;
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-        }
-        .btn-copy-small {
-            border-radius: 12px;
-            padding: 10px 12px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            color: #d8d0ff;
-            background: #1b1238;
-            border: 1px solid rgba(139, 92, 246, 0.3);
-        }
-        .btn-copy-small:hover {
-            border-color: rgba(122, 233, 235, 0.45);
-            color: #7ae9eb;
-        }
         .footer {
             margin-top: 20px;
             padding-top: 14px;
@@ -176,15 +156,6 @@
     <button id="copy-main" class="btn-primary" type="button" onclick="copyText('{{ sub_url|escapejs }}', 'copy-main', 'Скопировать ссылку подписки')">
         Скопировать ссылку подписки
     </button>
-
-    <div class="sub-variants">
-        <button id="copy-lte" class="btn-copy-small" type="button" onclick="copyText('{{ sub_lte_url|escapejs }}', 'copy-lte', 'Копировать для LTE')">
-            Копировать для LTE
-        </button>
-        <button id="copy-wifi" class="btn-copy-small" type="button" onclick="copyText('{{ sub_wifi_url|escapejs }}', 'copy-wifi', 'Копировать для Wi-Fi')">
-            Копировать для Wi-Fi
-        </button>
-    </div>
 
     <div class="grid-links">
         <a class="btn-app" href="{{ open_happ_url }}">Happ</a>
