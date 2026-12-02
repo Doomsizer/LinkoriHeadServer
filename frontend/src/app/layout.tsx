@@ -5,9 +5,9 @@ import { Navbar } from "@/components/Navbar";
 import "./globals.css";
 
 const SITE_URL = "https://linkori.org";
-const SITE_TITLE = "Linkori VPN — приватное подключение и VPN-ключ";
+const SITE_TITLE = "Linkori VPN";
 const SITE_DESCRIPTION =
-  "Linkori VPN: персональный VPN-ключ из Telegram-бота @linkoribot, до 10 устройств, безлимитный трафик и 15+ стран. Оплата СБП и криптовалютой.";
+  "Linkori VPN: персональный VPN-ключ на сайте или в Telegram-боте @linkoribot, до 10 устройств, безлимитный трафик и 15 стран. Оплата СБП и криптовалютой.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

@@ -93,10 +93,11 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
 
   const canShowTrial = sessionLoaded && (!meUser || (!meUser.has_used_trial && !hasActiveSub));
   const trialPlans = canShowTrial ? plans.filter((p) => p.is_trial) : [];
-  const regularPlans = plans.filter((p) => !p.is_trial);
+  const regularPlans = plans
+    .filter((p) => !p.is_trial)
+    .sort((a, b) => a.duration_days - b.duration_days);
 
-  const sortedRegular = [...regularPlans].sort((a, b) => a.duration_days - b.duration_days);
-  const basePlan = sortedRegular[0];
+  const basePlan = regularPlans[0];
   const baseMonthlyKopeks = basePlan
     ? basePlan.price_kopeks / getEffectiveMonths(basePlan.duration_days)
     : 0;
@@ -104,10 +105,16 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
   let bestPlanId: number | null = null;
   if (regularPlans.length > 1) {
     let minMonthly = Infinity;
+    let bestDuration = 0;
     for (const p of regularPlans) {
       const mPrice = p.price_kopeks / getEffectiveMonths(p.duration_days);
-      if (mPrice < minMonthly) {
+      // При равной цене за месяц выгоднее тот тариф, который длится дольше.
+      if (
+        mPrice < minMonthly - 0.001 ||
+        (Math.abs(mPrice - minMonthly) < 0.001 && p.duration_days > bestDuration)
+      ) {
         minMonthly = mPrice;
+        bestDuration = p.duration_days;
         bestPlanId = p.id;
       }
     }
@@ -229,7 +236,7 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
       if (data.payment_url) {
         window.location.href = data.payment_url;
       } else {
-        setErrorMessage("Платежный шлюз не вернул ссылку на оплату.");
+        setErrorMessage("Платежный сервис не вернул ссылку на оплату.");
       }
     } catch {
       setErrorMessage("Ошибка соединения с сервером.");
@@ -493,7 +500,7 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
               <form onSubmit={handlePaySubmit} className="mt-5 space-y-4">
                 <div>
                   <label className="mb-2 block text-xs font-medium text-[#d8d0ff]">
-                    Способ оплаты (комиссия шлюза на стороне покупателя)
+                    Способ оплаты
                   </label>
                   <div className={`grid gap-2.5 ${selectedPlan.is_trial ? "grid-cols-1" : "grid-cols-2"}`}>
                     <button
@@ -531,11 +538,11 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
                     <span>{formatRubFloat(baseRub)}</span>
                   </div>
                   <div className="flex justify-between text-[#9e96cc]">
-                    <span>Комиссия платежной системы (+{feePercent}%):</span>
+                    <span>Комиссия (+{feePercent}%):</span>
                     <span>~{formatRubFloat(feeRub)}</span>
                   </div>
                   <div className="flex justify-between border-t border-[#8b5cf6]/20 pt-1.5 text-sm font-bold text-[#7ae9eb]">
-                    <span>К оплате на странице Platega:</span>
+                    <span>К оплате:</span>
                     <span>~{formatRubFloat(totalWithFeeRub)}</span>
                   </div>
                 </div>

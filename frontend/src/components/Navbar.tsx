@@ -37,27 +37,6 @@ export function Navbar() {
           <span>Linkori</span>
         </Link>
 
-        <nav
-          aria-label="Основная навигация"
-          className="hidden items-center gap-6 text-sm text-[#9e96cc] lg:flex"
-        >
-          <Link href="/#features" className="transition hover:text-[#7ae9eb]">
-            Возможности
-          </Link>
-          <Link href="/#servers" className="transition hover:text-[#7ae9eb]">
-            Серверы
-          </Link>
-          <Link href="/#pricing" className="transition hover:text-[#7ae9eb]">
-            Тарифы
-          </Link>
-          <Link href="/vpn-key" className="transition hover:text-[#7ae9eb]">
-            VPN-ключ
-          </Link>
-          <Link href="/#faq" className="transition hover:text-[#7ae9eb]">
-            Вопросы
-          </Link>
-        </nav>
-
         <div className="flex items-center gap-2.5">
           <a
             href="https://t.me/linkoribot"

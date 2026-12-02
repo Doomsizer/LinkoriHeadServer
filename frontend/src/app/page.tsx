@@ -8,24 +8,24 @@ import { fetchPublicPlans, fetchPublicServerStats, type PublicPlan } from "@/lib
 export const revalidate = 300;
 
 export const metadata: Metadata = {
-  title: "Linkori VPN — купить VPN-ключ в Telegram",
+  title: "Linkori VPN",
   description:
-    "VPN-сервис Linkori: персональный VPN-ключ из Telegram-бота @linkoribot, до 10 устройств, безлимитный трафик и 15+ стран. Оплата СБП и криптовалютой.",
+    "VPN-сервис Linkori: персональный VPN-ключ на сайте или в Telegram-боте @linkoribot, до 10 устройств, безлимитный трафик и 15 стран. Оплата СБП и криптовалютой.",
   alternates: { canonical: "/" },
 };
 
 const FEATURES = [
   {
-    title: "Шифрование в открытых сетях",
-    text: "Защита передаваемых данных в публичных Wi-Fi сетях кафе, отелей и аэропортов.",
+    title: "Большое количество серверов",
+    text: "Стабильное и всегда доступное подключение к сервису",
   },
   {
-    title: "Низкий пинг и высокая стабильность",
-    text: "Выделенные каналы и прямые маршруты для онлайн-игр, созвонов и повседневных задач.",
+    title: "Низкий пинг и высокая скорость",
+    text: "Протокол Hysteria 2 для минимальной задержки",
   },
   {
-    title: "Современные протоколы",
-    text: "VPN-протоколы VLESS, TLS/CDN-маршрутизация и Hysteria 2 для высокой скорости на любом типе сети.",
+    title: "Доступная цена",
+    text: "Лучшие на рынке не только по качеству, но и по цене",
   },
   {
     title: "До 10 устройств одновременно",
@@ -33,45 +33,14 @@ const FEATURES = [
   },
 ];
 
-const HOW_STEPS = [
-  {
-    title: "Откройте @linkoribot",
-    text: "Выберите тариф в Telegram или на сайте: доступ один и тот же, ключ привязывается к вашему аккаунту.",
-  },
-  {
-    title: "Укажите email",
-    text: "Он нужен для чека и входа в личный кабинет. Пароль не требуется.",
-  },
-  {
-    title: "Оплатите доступ",
-    text: "СБП или криптовалюта. Комиссия платежного шлюза показывается до подтверждения оплаты.",
-  },
-  {
-    title: "Получите VPN-ключ",
-    text: "Это персональная ссылка подписки. Вставьте ее в Happ, v2RayTun, INCY или PrizrakBox.",
-  },
-];
-
 const FAQS = [
-  {
-    q: "Где купить VPN-ключ в Telegram?",
-    a: "В боте @linkoribot: выберите тариф, укажите email и оплатите заказ. VPN-ключ — это персональная ссылка подписки, которая выдается после оплаты.",
-  },
-  {
-    q: "Сколько стоит VPN-ключ Linkori?",
-    a: "От 150 ₽ за месяц: 150 ₽ за 1 месяц, 390 ₽ за 3 месяца и 1200 ₽ за 12 месяцев. Актуальные цены — в разделе тарифов и в боте @linkoribot.",
-  },
-  {
-    q: "На скольких устройствах работает один VPN-ключ?",
-    a: "До 10 устройств одновременно на iOS, Android, Windows, macOS и Linux. Один ключ покрывает смартфоны, ноутбуки и домашние ПК.",
-  },
   {
     q: "Как подключить VPN-ключ на iPhone, Android, Windows или macOS?",
     a: "Скопируйте персональную ссылку подписки из бота или кабинета и вставьте ее в приложение Happ, v2RayTun, INCY или PrizrakBox. Приложение само загрузит серверы.",
   },
   {
-    q: "Можно ли оплатить VPN-ключ криптовалютой?",
-    a: "Да, обычные тарифы можно оплатить СБП или криптовалютой. Пробный период доступен только по СБП.",
+    q: "Какие методы оплаты доступны?",
+    a: "Обычные тарифы можно оплатить СБП или криптовалютой. Пробный период доступен только по СБП.",
   },
   {
     q: "Чем VPN-ключ в Telegram отличается от подписки на сайте?",
@@ -103,13 +72,13 @@ function buildPageJsonLd(plans: PublicPlan[]) {
         applicationCategory: "VPN",
         operatingSystem: ["iOS", "Android", "Windows", "macOS", "Linux"],
         description:
-          "VPN-сервис Linkori для приватного подключения и шифрования трафика: защита в публичных Wi-Fi сетях и VPN-ключ из Telegram-бота.",
+          "VPN-сервис Linkori для приватного подключения и шифрования трафика: защита в публичных Wi-Fi сетях и VPN-ключ на сайте или в Telegram-боте.",
         featureList: [
           "Шифрование трафика",
-          "VPN-ключ из Telegram-бота @linkoribot",
+          "VPN-ключ на сайте и в Telegram-боте @linkoribot",
           "До 10 устройств по одной ссылке",
           "Безлимитный трафик",
-          "Более 50 серверов в более чем 15 странах",
+          "Более 50 серверов в 15 странах",
           "VLESS, Hysteria 2 и TLS/CDN-маршрутизация",
           "Поддержка iOS, Android, Windows, macOS и Linux",
         ],
@@ -158,11 +127,11 @@ export default async function HomePage() {
         <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 lg:grid-cols-[1fr_340px] lg:py-20">
           <div>
             <h1 className="text-4xl font-extrabold tracking-tight text-[#efeaff] sm:text-5xl">
-              Linkori VPN — приватное подключение и VPN-ключ в Telegram
+              Linkori VPN — ваш проводник в мире быстрого и безопасного интернета
             </h1>
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#9e96cc] sm:text-lg">
               Шифрование соединения, низкий пинг и стабильное подключение на iOS, Android,
-              Windows и macOS. Более 50 серверов в 15+ странах, до 10 устройств по одной
+              Windows и macOS. Более 50 серверов в 15 странах, до 10 устройств по одной
               ссылке.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3.5">
@@ -229,51 +198,16 @@ export default async function HomePage() {
 
       <section id="features" className="mx-auto max-w-6xl px-4 py-14">
         <h2 className="text-2xl font-bold text-[#efeaff] sm:text-3xl">Преимущества</h2>
-        <div className="mt-8 grid gap-5 sm:grid-cols-2">
+        <div className="mt-8 grid auto-rows-fr gap-5 sm:grid-cols-2">
           {FEATURES.map((item) => (
             <div
               key={item.title}
-              className="rounded-[22px] border border-[#8b5cf6]/25 bg-[#160e31]/95 p-6 shadow-[0_18px_40px_-14px_rgba(6,3,20,0.85)] transition hover:border-[#7ae9eb]/35"
+              className="h-full rounded-[22px] border border-[#8b5cf6]/25 bg-[#160e31]/95 p-6 shadow-[0_18px_40px_-14px_rgba(6,3,20,0.85)] transition hover:border-[#7ae9eb]/35"
             >
               <h3 className="text-lg font-semibold text-[#efeaff]">{item.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-[#9e96cc]">{item.text}</p>
             </div>
           ))}
-        </div>
-      </section>
-
-      <section id="how" className="mx-auto max-w-6xl px-4 py-14">
-        <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:gap-12">
-          <div>
-            <h2 className="text-2xl font-bold text-[#efeaff] sm:text-3xl">
-              VPN-ключ в Telegram за четыре шага
-            </h2>
-            <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#9e96cc]">
-              Один и тот же доступ можно купить на сайте или в боте @linkoribot. VPN-ключ —
-              это персональная ссылка подписки: ее не нужно настраивать вручную, достаточно
-              вставить в приложение.
-            </p>
-            <Link
-              href="/vpn-key"
-              className="mt-5 inline-flex text-sm font-semibold text-[#7ae9eb] underline-offset-4 hover:underline"
-            >
-              Подробная инструкция по VPN-ключу
-            </Link>
-          </div>
-
-          <ol className="space-y-5">
-            {HOW_STEPS.map((step, index) => (
-              <li key={step.title} className="grid grid-cols-[2rem_1fr] gap-3">
-                <span className="pt-0.5 font-mono text-xs text-[#f472b6]">
-                  0{index + 1}
-                </span>
-                <div className="border-l border-[#8b5cf6]/25 pl-4">
-                  <h3 className="text-base font-semibold text-[#efeaff]">{step.title}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-[#9e96cc]">{step.text}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
         </div>
       </section>
 

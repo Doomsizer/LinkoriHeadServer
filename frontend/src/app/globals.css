@@ -36,6 +36,11 @@ body {
 }
 
 /* Атлас сети: точки карты приглушены, активная локация выделяется одна. */
+.atlas-map-layer {
+  transition: transform 700ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: transform;
+}
+
 .atlas-dots {
   opacity: 0.9;
   -webkit-mask-image: radial-gradient(
@@ -109,7 +114,8 @@ body {
     scroll-behavior: auto;
   }
 
-  .atlas-node {
+  .atlas-node,
+  .atlas-map-layer {
     transition: none;
   }
 }

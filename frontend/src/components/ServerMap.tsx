@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { PublicServerStats } from "@/lib/api";
 
 type CountryMeta = {
@@ -74,8 +74,12 @@ function listLatency(latency: number | null): string {
   return latency === null ? "—" : `${latency}`;
 }
 
+const MAP_ZOOM = 2.1;
+
 export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
   const [activeCode, setActiveCode] = useState("NL");
+  const [isZoomed, setIsZoomed] = useState(false);
+  const mapRef = useRef<HTMLDivElement | null>(null);
 
   const rows = useMemo<LocationRow[]>(() => {
     const apiByCode = new Map(
@@ -136,6 +140,29 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
       item.lat !== null && item.lon !== null,
   );
 
+  const zoomOffset =
+    activePoint && isZoomed
+      ? {
+          x: Math.min(0, Math.max(100 - MAP_ZOOM * 100, 50 - activePoint.left * MAP_ZOOM)),
+          y: Math.min(0, Math.max(100 - MAP_ZOOM * 100, 50 - activePoint.top * MAP_ZOOM)),
+        }
+      : { x: 0, y: 0 };
+
+  function selectLocation(code: string, scrollToMap = false) {
+    setActiveCode(code);
+    setIsZoomed(true);
+
+    if (
+      scrollToMap &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(max-width: 1023px)").matches
+    ) {
+      requestAnimationFrame(() => {
+        mapRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+  }
+
   return (
     <section id="servers" className="mx-auto max-w-6xl px-4 py-16">
       <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
@@ -144,9 +171,8 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
             Серверы Linkori VPN на карте
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-[#9e96cc]">
-            Более 50 серверов в 15+ странах. Выберите точку, чтобы увидеть город, число
-            конфигураций и задержку. Задержка приходит из проверок probes: если для страны
-            замера еще нет, показан ориентировочный диапазон {LATENCY_RANGE} мс.
+            Более 50 серверов в 15 странах. Выберите точку на карте или в списке — карта
+            приблизится к выбранной локации.
           </p>
         </div>
 
@@ -157,70 +183,94 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
           </div>
           <div className="h-9 w-px bg-[#8b5cf6]/25" />
           <div>
-            <dd className="font-mono text-2xl font-semibold leading-none text-[#efeaff]">15+</dd>
+            <dd className="font-mono text-2xl font-semibold leading-none text-[#efeaff]">15</dd>
             <dt className="mt-1.5 text-[11px] text-[#7e75ad]">стран</dt>
           </div>
         </dl>
       </div>
 
       <div className="mt-9 overflow-hidden rounded-[24px] border border-[#8b5cf6]/25 bg-[#0d0720]">
-        <div className="relative aspect-[1100/500] w-full">
-          <img
-            src="/world-dots.svg"
-            alt="Карта мира с локациями серверов Linkori VPN"
-            className="atlas-dots absolute inset-0 h-full w-full select-none"
-            draggable={false}
-          />
-          <div className="atlas-grid absolute inset-0" />
+        <div
+          ref={mapRef}
+          className="relative h-[240px] w-full overflow-hidden sm:h-[300px] lg:h-[360px]"
+          style={{ clipPath: "inset(0)" }}
+        >
+          <div
+            className="atlas-map-layer absolute inset-0"
+            style={{
+              transform: `translate(${zoomOffset.x}%, ${zoomOffset.y}%) scale(${
+                isZoomed ? MAP_ZOOM : 1
+              })`,
+              transformOrigin: "0 0",
+            }}
+          >
+            <img
+              src="/world-dots.svg"
+              alt="Карта мира с локациями серверов Linkori VPN"
+              className="atlas-dots absolute inset-0 h-full w-full select-none"
+              draggable={false}
+            />
+            <div className="atlas-grid absolute inset-0" />
 
-          {activePoint && (
-            <>
-              <span
-                className="atlas-crosshair-v absolute bottom-0 top-0 w-px"
-                style={{ left: `${activePoint.left}%` }}
-              />
-              <span
-                className="atlas-crosshair-h absolute left-0 right-0 h-px"
-                style={{ top: `${activePoint.top}%` }}
-              />
-            </>
-          )}
-
-          {mapLocations.map((item) => {
-            const point = project(item.lat, item.lon);
-            const isActive = item.code === active.code;
-            const size = 7 + Math.min(item.servers ?? 1, 10) * 0.55;
-
-            return (
-              <button
-                key={item.code}
-                type="button"
-                aria-label={`${item.country}, ${item.city || "локация сети"}: ${
-                  item.servers ?? "нет данных"
-                } серверов`}
-                aria-pressed={isActive}
-                onClick={() => setActiveCode(item.code)}
-                className="group absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#f472b6]"
-                style={{ left: `${point.left}%`, top: `${point.top}%` }}
-              >
+            {activePoint && (
+              <>
                 <span
-                  className={`atlas-node block ${isActive ? "atlas-node-active" : ""}`}
-                  style={{ width: size, height: size }}
+                  className="atlas-crosshair-v absolute bottom-0 top-0 w-px"
+                  style={{ left: `${activePoint.left}%` }}
                 />
-              </button>
-            );
-          })}
+                <span
+                  className="atlas-crosshair-h absolute left-0 right-0 h-px"
+                  style={{ top: `${activePoint.top}%` }}
+                />
+              </>
+            )}
 
-          <div className="absolute left-4 top-4 flex items-center gap-2 rounded-full border border-[#8b5cf6]/25 bg-[#0d0720]/80 px-2.5 py-1 text-[10px] text-[#9e96cc] backdrop-blur-sm">
+            {mapLocations.map((item) => {
+              const point = project(item.lat, item.lon);
+              const isActive = item.code === active.code;
+              const size = 7 + Math.min(item.servers ?? 1, 10) * 0.55;
+
+              return (
+                <button
+                  key={item.code}
+                  type="button"
+                  aria-label={`${item.country}, ${item.city || "локация сети"}: ${
+                    item.servers ?? "нет данных"
+                  } серверов`}
+                  aria-pressed={isActive}
+                  onClick={() => selectLocation(item.code)}
+                  className="group absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#f472b6]"
+                  style={{ left: `${point.left}%`, top: `${point.top}%` }}
+                >
+                  <span
+                    className={`atlas-node block ${isActive ? "atlas-node-active" : ""}`}
+                    style={{ width: size, height: size }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2 rounded-full border border-[#8b5cf6]/25 bg-[#0d0720]/80 px-2.5 py-1 text-[10px] text-[#9e96cc] backdrop-blur-sm">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 stats?.has_latency ? "bg-[#7ae9eb]" : "bg-[#f472b6]"
               }`}
             />
-            {stats?.has_latency ? "замеры probes" : "ориентировочные задержки"}
+            {stats?.has_latency ? "по замерам" : "ориентировочно"}
           </div>
 
-          <div className="absolute bottom-4 left-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-[#7e75ad]">
+          {isZoomed && (
+            <button
+              type="button"
+              onClick={() => setIsZoomed(false)}
+              className="absolute right-4 top-4 z-20 rounded-full border border-[#8b5cf6]/30 bg-[#0d0720]/85 px-3 py-1 text-[10px] font-semibold text-[#d8d0ff] backdrop-blur-sm transition hover:border-[#7ae9eb]/45 hover:text-[#efeaff]"
+            >
+              Вся карта
+            </button>
+          )}
+
+          <div className="pointer-events-none absolute bottom-4 left-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-[#7e75ad]">
             <span className="flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rotate-45 bg-[#7ae9eb]" />
               локация
@@ -229,7 +279,6 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
               <span className="h-1.5 w-1.5 rotate-45 bg-[#f472b6]" />
               выбрано
             </span>
-            <span>— нет замера, ориентир {LATENCY_RANGE} мс</span>
           </div>
         </div>
 
@@ -301,7 +350,7 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
                   <button
                     key={item.code}
                     type="button"
-                    onClick={() => setActiveCode(item.code)}
+                    onClick={() => selectLocation(item.code, true)}
                     aria-pressed={isActive}
                     className={`flex items-center justify-between gap-2 border-b border-[#8b5cf6]/10 py-1.5 text-left text-[11px] transition ${
                       isActive ? "text-[#efeaff]" : "text-[#9e96cc] hover:text-[#efeaff]"
@@ -323,10 +372,6 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
               })}
             </div>
 
-            <p className="mt-3 text-[11px] leading-relaxed text-[#7e75ad]">
-              Задержка обновляется probes. Для стран без замеров в списке стоит прочерк, а
-              в карточке — ориентировочный диапазон {LATENCY_RANGE} мс.
-            </p>
           </div>
         </div>
       </div>
