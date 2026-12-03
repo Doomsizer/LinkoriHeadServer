@@ -131,6 +131,26 @@ def get_location_max_public(country_code: str, limit: int = MAX_SUBSCRIPTION_LOC
         return 0
 
 
+def ensure_subscription_location_table() -> bool:
+    """
+    Создает таблицу локаций, если ее еще нет.
+
+    В проекте нет миграций для прикладных приложений, поэтому на существующей
+    базе обычный `migrate` новую таблицу не создаст. Делаем это через schema_editor
+    перед заполнением локаций.
+    """
+    from django.db import connection
+
+    from .models import SubscriptionLocation
+
+    table = SubscriptionLocation._meta.db_table
+    if table in connection.introspection.table_names():
+        return False
+    with connection.schema_editor() as schema_editor:
+        schema_editor.create_model(SubscriptionLocation)
+    return True
+
+
 def seed_default_locations(force: bool = False) -> tuple[int, int]:
     """
     Создает стартовые локации, не перезаписывая уже существующие.
