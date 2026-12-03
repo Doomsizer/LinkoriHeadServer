@@ -1,6 +1,7 @@
 from django.contrib import admin, messages
 from django.db import transaction
 
+from .forms import VpnNodeAdminForm
 from .models import NodeInbound, VpnNode
 from .xui_sync import XuiSyncError, sync_node_inbounds
 
@@ -25,6 +26,7 @@ class NodeInboundInline(admin.TabularInline):
 
 @admin.register(VpnNode)
 class VpnNodeAdmin(admin.ModelAdmin):
+    form = VpnNodeAdminForm
     list_display = (
         "name",
         "country_code",

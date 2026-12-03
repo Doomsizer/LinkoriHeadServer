@@ -59,7 +59,6 @@ class PublicServerStatsView(APIView):
             NodeInbound.objects.filter(
                 is_enabled=True,
                 node__is_enabled=True,
-                node__country_code__in=list(allowed),
             )
             .values("node__country_code")
             .annotate(

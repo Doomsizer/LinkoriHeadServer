@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.db import transaction
 
+from .forms import SubscriptionLocationAdminForm
 from .models import (
     Payment,
     Plan,
@@ -39,6 +40,7 @@ class PlanAdmin(admin.ModelAdmin):
 
 @admin.register(SubscriptionLocation)
 class SubscriptionLocationAdmin(admin.ModelAdmin):
+    form = SubscriptionLocationAdminForm
     list_display = (
         "country_code",
         "name",
