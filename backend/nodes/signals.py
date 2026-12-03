@@ -48,6 +48,28 @@ def _should_provision(instance: VpnNode, previous_state: dict | None) -> bool:
 
 
 @receiver(post_save, sender=VpnNode)
+def add_yt_node_to_adfree_profile(sender, instance: VpnNode, created: bool, **kwargs):
+    if not created:
+        return
+
+    from billing.adfree import name_is_adfree
+
+    if not name_is_adfree(instance.name):
+        return
+
+    try:
+        from billing.models import AdFreeServer
+
+        AdFreeServer.objects.get_or_create(
+            node=instance,
+            defaults={"is_included": True},
+        )
+    except Exception:
+        # Таблица состава профиля может появиться только после деплоя.
+        logger.exception("Не удалось добавить ноду %s в профиль без рекламы", instance.pk)
+
+
+@receiver(post_save, sender=VpnNode)
 def queue_users_sync_on_node_save(sender, instance: VpnNode, created: bool, **kwargs):
     """Автоматическая досинка пользователей без отдельного действия в админке."""
     previous_state = None if created else getattr(instance, "_previous_panel_state", None)

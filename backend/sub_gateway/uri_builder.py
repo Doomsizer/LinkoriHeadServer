@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
+from billing.adfree import get_adfree_node_ids
 from billing.models import Subscription
 from billing.subscription_locations import (
     MAX_SUBSCRIPTION_LOCATIONS,
@@ -22,7 +23,9 @@ MAX_OUTBOUNDS_PER_CONFIG = 18
 
 # Потолок числа профилей в JSON подписке. Happ запускает отдельное ядро на каждый
 # профиль, поэтому 40+ конфигов дают минутную проверку и жрут память на iOS.
-MAX_XRAY_CONFIGS = 16
+# 17 = общий автовыбор + автовыбор без рекламы + 15 стран.
+MAX_XRAY_CONFIGS = 17
+ADFREE_PROFILE_NAME = "⭐ Без рекламы"
 
 # Проба идет через сам прокси (хендшейк + TLS до пробного хоста), поэтому на
 # мобильных сетях и до дальних нод ей нужен запас по времени. Цикл = interval * sampling.
@@ -181,6 +184,7 @@ CLASH_HEALTH_URL = "https://cp.cloudflare.com/generate_204"
 CLASH_HEALTH_INTERVAL = 300
 CLASH_HEALTH_TOLERANCE = 100
 CLASH_AUTO_GROUP = "⭐ Автовыбор"
+CLASH_ADFREE_GROUP = "⭐ Без рекламы"
 CLASH_PREMIUM_GROUP = "⭐ Linkori"
 CLASH_PUBLIC_GROUP = "Публичные"
 
@@ -396,6 +400,25 @@ def _inbound_preference_key(inbound: NodeInbound) -> tuple:
     )
 
 
+def _load_adfree_inbounds() -> list[NodeInbound]:
+    """
+    Все включенные премиум-серверы профиля «Без рекламы».
+
+    Профиль не зависит от списка локаций подписки: админ может отметить
+    сервер в любой стране, и он попадет именно в этот профиль.
+    """
+    adfree_ids = get_adfree_node_ids()
+    if not adfree_ids:
+        return []
+    return list(
+        NodeInbound.objects.select_related("node").filter(
+            is_enabled=True,
+            node__is_enabled=True,
+            node_id__in=adfree_ids,
+        )
+    )
+
+
 def build_subscription_payload(
     subscription: Subscription,
     inbounds: Iterable[NodeInbound],
@@ -432,6 +455,22 @@ def build_subscription_payload(
                 device_os=device_os,
                 user_agent=user_agent,
                 remark_override="⭐ Автовыбор",
+            )
+        )
+
+    adfree_inbounds = _load_adfree_inbounds()
+    adfree_best, _ = select_best_inbound(adfree_inbounds)
+    if (
+        adfree_best is not None
+        and adfree_best.health_status != NodeInbound.HealthStatus.OFFLINE
+    ):
+        uris.append(
+            build_inbound_uri(
+                subscription=subscription,
+                inbound=adfree_best,
+                device_os=device_os,
+                user_agent=user_agent,
+                remark_override=ADFREE_PROFILE_NAME,
             )
         )
 
@@ -893,7 +932,28 @@ def build_xray_country_grouped_payload(
     if auto_outbounds:
         configs.append(_make_xray_group_config(remarks="⭐ Автовыбор", outbounds=auto_outbounds))
 
-    # 2. Конфиги по странам: сначала страны, где есть наши серверы (их терять нельзя),
+    # 2. «⭐ Без рекламы»: отдельный автовыбор только по отмеченным серверам.
+    #    Эти серверы не обязаны входить в список локаций подписки.
+    adfree_inbounds = sorted(
+        _load_adfree_inbounds(),
+        key=lambda inb: _inbound_preference_key(inb),
+    )
+    adfree_outbounds: list[dict] = []
+    for idx, inbound in enumerate(adfree_inbounds[:MAX_AUTO_OUTBOUNDS]):
+        outbound = _inbound_to_xray_outbound(
+            subscription, inbound, tag=f"prem-{idx}"
+        )
+        if outbound is not None:
+            adfree_outbounds.append(outbound)
+    if adfree_outbounds:
+        configs.append(
+            _make_xray_group_config(
+                remarks=ADFREE_PROFILE_NAME,
+                outbounds=adfree_outbounds,
+            )
+        )
+
+    # 3. Конфиги по странам: сначала страны, где есть наши серверы (их терять нельзя),
     #    затем публичные по приоритету, пока не упремся в бюджет профилей клиента.
     our_countries = {
         cc
@@ -1240,10 +1300,17 @@ def build_clash_yaml_payload(
         key=lambda inb: _inbound_preference_key(inb),
     )
 
+    adfree_inbounds = sorted(
+        _load_adfree_inbounds(),
+        key=lambda inb: _inbound_preference_key(inb),
+    )
+    adfree_ids = {inbound.node_id for inbound in adfree_inbounds}
     proxies: list[dict] = []
     used_names: set[str] = set()
+    added_inbound_ids: set[int] = set()
     premium_names: list[str] = []
     public_names: list[str] = []
+    adfree_names: list[str] = []
 
     def add_proxy(proxy: dict | None) -> str | None:
         if proxy is None:
@@ -1264,6 +1331,20 @@ def build_clash_yaml_payload(
         name = add_proxy(_inbound_to_clash_proxy(subscription, inbound, _build_label(inbound)))
         if name:
             premium_names.append(name)
+            added_inbound_ids.add(inbound.id)
+            if inbound.node_id in adfree_ids:
+                adfree_names.append(name)
+
+    # Серверы без рекламы из стран вне списка локаций: добавляем только в
+    # отдельную группу, чтобы они не расширяли обычный набор стран.
+    for inbound in adfree_inbounds:
+        if inbound.id in added_inbound_ids:
+            continue
+        if len(proxies) >= MAX_CLASH_PROXIES:
+            break
+        name = add_proxy(_inbound_to_clash_proxy(subscription, inbound, _build_label(inbound)))
+        if name:
+            adfree_names.append(name)
 
     for uri in extra_uris:
         if len(proxies) >= MAX_CLASH_PROXIES:
@@ -1355,6 +1436,27 @@ def build_clash_yaml_payload(
                 "interval": CLASH_HEALTH_INTERVAL,
             }
         )
+
+    if adfree_names:
+        groups.append(
+            {
+                "name": CLASH_ADFREE_GROUP,
+                "type": "url-test",
+                "proxies": adfree_names,
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+                "tolerance": CLASH_HEALTH_TOLERANCE,
+            }
+        )
+
+    group_order = {
+        CLASH_PREMIUM_GROUP: 0,
+        CLASH_PUBLIC_GROUP: 1,
+        CLASH_AUTO_GROUP: 2,
+        CLASH_ADFREE_GROUP: 3,
+        "Резерв": 4,
+    }
+    groups.sort(key=lambda group: group_order.get(group["name"], 99))
 
     config: dict = {"mode": "rule"}
     if local_direct:

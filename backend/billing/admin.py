@@ -3,6 +3,7 @@ from django.db import transaction
 
 from .forms import SubscriptionLocationAdminForm
 from .models import (
+    AdFreeServer,
     Payment,
     Plan,
     ReferralReward,
@@ -101,6 +102,46 @@ class SubscriptionLocationAdmin(admin.ModelAdmin):
         from .subscription_locations import clear_location_cache
 
         clear_location_cache()
+
+
+@admin.register(AdFreeServer)
+class AdFreeServerAdmin(admin.ModelAdmin):
+    list_display = ("node", "is_included", "updated_at")
+    list_editable = ("is_included",)
+    list_filter = ("is_included", "node__country_code")
+    search_fields = ("node__name", "node__country_code", "node__ip_address")
+    autocomplete_fields = ("node",)
+    readonly_fields = ("created_at", "updated_at")
+    actions = ("seed_yt_servers",)
+    fieldsets = (
+        (
+            "Сервер",
+            {
+                "fields": ("node", "is_included"),
+                "description": (
+                    "Профиль «Без рекламы» в подписке. По умолчанию сюда попадают "
+                    "наши ноды, имя которых заканчивается на YT."
+                ),
+            },
+        ),
+        ("Служебное", {"fields": ("created_at", "updated_at")}),
+    )
+
+    @admin.action(description="Добавить все YT-ноды")
+    def seed_yt_servers(self, request, queryset):
+        from .adfree import seed_default_adfree_servers
+
+        created, existing = seed_default_adfree_servers(force=True)
+        self.message_user(
+            request,
+            f"Добавлено серверов без рекламы: {created}, уже было: {existing}.",
+        )
+
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(request, queryset)
+        from .adfree import clear_adfree_cache
+
+        clear_adfree_cache()
 
 
 class SubscriptionDeviceInline(admin.TabularInline):

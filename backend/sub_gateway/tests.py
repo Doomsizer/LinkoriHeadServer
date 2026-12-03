@@ -2,13 +2,15 @@ import base64
 import json
 import uuid
 from datetime import timedelta
+from urllib.parse import unquote
 
 from django.test import Client, TestCase, override_settings
 from django.urls import Resolver404, resolve
 from django.utils import timezone
 
 from accounts.models import User
-from billing.models import Plan, Subscription
+from billing.adfree import clear_adfree_cache
+from billing.models import AdFreeServer, Plan, Subscription
 from nodes.models import NodeInbound, VpnNode
 from probes.models import WorkingPublicConfig
 
@@ -385,6 +387,118 @@ class HappXrayPayloadTests(TestCase):
         direct_idx = [i for i, rule in enumerate(rules) if rule.get("outboundTag") == "direct"]
         self.assertTrue(direct_idx)
         self.assertLess(max(direct_idx), balancer_idx)
+
+
+@override_settings(ALLOWED_HOSTS=["sub.linkori.org", "linkori.org", "testserver"])
+class AdFreeSubscriptionTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(username="tg_7007", telegram_id=7007)
+        self.plan = Plan.objects.create(
+            code="month_adfree",
+            name="Месяц",
+            duration_days=30,
+            price_kopeks=15000,
+            traffic_limit_gb=0,
+            max_devices=3,
+        )
+        self.sub = Subscription.objects.create(
+            user=self.user,
+            plan=self.plan,
+            max_devices=3,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        self.node = VpnNode.objects.create(
+            name="NL YT",
+            country_code="NL",
+            flag_emoji="🇳🇱",
+            ip_address="198.51.100.90",
+            panel_url="https://198.51.100.90:2053",
+            panel_api_token="token",
+            priority=10,
+        )
+        NodeInbound.objects.create(
+            node=self.node,
+            xui_inbound_id=1,
+            protocol=NodeInbound.Protocol.VLESS_REALITY,
+            display_name="[Pr 👑] Netherlands",
+            connect_host="198.51.100.90",
+            connect_port=443,
+            extra_params={"type": "tcp", "pbk": "pbk", "sid": "ab", "sni": "nl.example.com"},
+            is_enabled=True,
+            health_status=NodeInbound.HealthStatus.ONLINE,
+        )
+
+    def _get(self, ua="Happ/3.9.0", query=""):
+        return self.client.get(
+            f"/{self.sub.sub_token}{query}",
+            HTTP_HOST="sub.linkori.org",
+            HTTP_ACCEPT="*/*",
+            HTTP_X_HWID="adfree-device-001",
+            HTTP_USER_AGENT=ua,
+        )
+
+    def test_adfree_profile_exists_in_happ_json(self):
+        response = self._get()
+        self.assertEqual(response.status_code, 200)
+        configs = json.loads(response.content.decode("utf-8"))
+        self.assertEqual(configs[0]["remarks"], "⭐ Автовыбор")
+        self.assertEqual(configs[1]["remarks"], "⭐ Без рекламы")
+        self.assertTrue(configs[1]["outbounds"])
+
+    def test_adfree_group_exists_in_clash_yaml(self):
+        response = self._get(ua="PrizrakBox/1.0", query="?format=clash")
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode("utf-8")
+        self.assertIn('- name: "⭐ Без рекламы"', body)
+        self.assertIn('type: "url-test"', body)
+
+    def test_adfree_profile_exists_in_base64(self):
+        response = self._get(ua="curl/8.5", query="?format=uri")
+        self.assertEqual(response.status_code, 200)
+        decoded = unquote(base64.b64decode(response.content).decode("utf-8"))
+        self.assertIn("Без рекламы", decoded)
+
+    def test_adfree_profile_ignores_subscription_location_filter(self):
+        # PL не входит в 15 стандартных локаций, но админ может отметить
+        # такой сервер для профиля «Без рекламы».
+        node = VpnNode.objects.create(
+            name="PL YT",
+            country_code="PL",
+            flag_emoji="🇵🇱",
+            ip_address="198.51.100.91",
+            panel_url="https://198.51.100.91:2053",
+            panel_api_token="token",
+            priority=20,
+        )
+        NodeInbound.objects.create(
+            node=node,
+            xui_inbound_id=1,
+            protocol=NodeInbound.Protocol.VLESS_REALITY,
+            display_name="[Pr 👑] Poland",
+            connect_host="198.51.100.91",
+            connect_port=443,
+            extra_params={"type": "tcp", "pbk": "pbk", "sid": "ab", "sni": "pl.example.com"},
+            is_enabled=True,
+            health_status=NodeInbound.HealthStatus.ONLINE,
+        )
+        AdFreeServer.objects.get_or_create(node=node, defaults={"is_included": True})
+        clear_adfree_cache()
+
+        response = self._get()
+        self.assertEqual(response.status_code, 200)
+        configs = json.loads(response.content.decode("utf-8"))
+        adfree = next(item for item in configs if item["remarks"] == "⭐ Без рекламы")
+        addresses = {
+            outbound["settings"]["vnext"][0]["address"]
+            for outbound in adfree["outbounds"]
+            if outbound.get("settings")
+        }
+        self.assertIn("198.51.100.91", addresses)
+
+        clash = self._get(ua="PrizrakBox/1.0", query="?format=clash")
+        self.assertEqual(clash.status_code, 200)
+        self.assertIn("198.51.100.91", clash.content.decode("utf-8"))
 
 
 @override_settings(

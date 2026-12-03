@@ -115,6 +115,51 @@ class SubscriptionLocation(models.Model):
         return f"{self.country_code} — {self.name}{state}"
 
 
+class AdFreeServer(models.Model):
+    """
+    Сервер для отдельного профиля «Без рекламы».
+
+    По умолчанию сюда попадают наши ноды, имя которых заканчивается на YT.
+    Дальше состав редактируется в админке.
+    """
+
+    node = models.OneToOneField(
+        "nodes.VpnNode",
+        on_delete=models.CASCADE,
+        related_name="adfree_setting",
+        verbose_name="VPN-нода",
+    )
+    is_included = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Добавлять в профиль без рекламы",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создана")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлена")
+
+    class Meta:
+        verbose_name = "Сервер без рекламы"
+        verbose_name_plural = "Серверы без рекламы"
+        ordering = ["node__priority", "node__name"]
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        from .adfree import clear_adfree_cache
+
+        clear_adfree_cache()
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        from .adfree import clear_adfree_cache
+
+        clear_adfree_cache()
+        return result
+
+    def __str__(self) -> str:
+        state = "" if self.is_included else " (выключен)"
+        return f"{self.node.name}{state}"
+
+
 class Subscription(models.Model):
     class Status(models.TextChoices):
         ACTIVE = "active", "Активна"
