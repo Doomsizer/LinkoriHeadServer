@@ -289,21 +289,32 @@ class HappXrayPayloadTests(TestCase):
         self.assertEqual(settings["maxRTT"], LEAST_LOAD_MAX_RTT)
         self.assertEqual(settings["tolerance"], LEAST_LOAD_TOLERANCE)
 
-    def test_fallback_tag_points_to_live_fastest_server(self):
+    def test_auto_balancer_prefers_premium_and_public_is_fallback(self):
         auto = self._payload()[0]
-        fallback_tag = auto["routing"]["balancers"][0]["fallbackTag"]
+        balancer = auto["routing"]["balancers"][0]
+        self.assertEqual(balancer["selector"], ["prem-"])
+
         by_tag = {o["tag"]: o for o in auto["outbounds"]}
+        fallback_tag = balancer["fallbackTag"]
+        self.assertTrue(fallback_tag.startswith("pub-"))
         self.assertIn(fallback_tag, by_tag)
 
-        # Первым идет живой сервер с минимальной задержкой (NL hysteria2, 40 мс).
         fallback = by_tag[fallback_tag]
         settings = fallback["settings"]
         if "vnext" in settings:
             server = settings["vnext"][0]
         else:
             server = {"address": settings["address"], "port": settings["port"]}
-        self.assertEqual(server["address"], "198.51.100.20")
-        self.assertEqual(server["port"], 8443)
+        # Публичный сервер — только резерв, не наш NL.
+        self.assertNotEqual(server["address"], "198.51.100.20")
+        self.assertTrue(server["address"].startswith("203.0.113."))
+
+    def test_country_group_also_prefers_premium(self):
+        configs = self._payload()
+        nl = next(c for c in configs if c["remarks"] == "🇳🇱 Нидерланды")
+        balancer = nl["routing"]["balancers"][0]
+        self.assertEqual(balancer["selector"], ["prem-"])
+        self.assertTrue(balancer["fallbackTag"].startswith("pub-"))
 
     def test_every_config_fits_outbound_budget_and_has_unique_tags(self):
         for config in self._payload():
@@ -542,6 +553,15 @@ class ClashAndDeeplinkTests(TestCase):
             is_enabled=True,
             health_status=NodeInbound.HealthStatus.ONLINE,
         )
+        WorkingPublicConfig.objects.create(
+            source="lte",
+            country_code="DE",
+            uri=(
+                "vless://55555555-5555-5555-5555-555555555555@203.0.113.90:443"
+                "?type=tcp&security=tls&sni=de.example.com#DE public"
+            ),
+            latency_ms=95,
+        )
 
     def _get(self, url=None, ua="PrizrakBox/1.0", hwid="prizrak-device-001"):
         headers = {
@@ -571,6 +591,14 @@ class ClashAndDeeplinkTests(TestCase):
         self.assertIn("url-test", body)
         self.assertIn("fallback", body)
         self.assertIn("https://cp.cloudflare.com/generate_204", body)
+        # Свои серверы идут отдельной группой, публичные — только резервом.
+        self.assertIn('- name: "⭐ Linkori"', body)
+        self.assertIn('- name: "Публичные"', body)
+        auto_idx = body.index('- name: "⭐ Автовыбор"')
+        auto_block = body[auto_idx : body.index('- name: "Резерв"', auto_idx)]
+        self.assertIn('type: "fallback"', auto_block)
+        self.assertIn('"⭐ Linkori"', auto_block)
+        self.assertIn('"Публичные"', auto_block)
         # RU-direct по геобазе и системный DNS для локальных имен.
         self.assertIn("GEOSITE,category-ru,DIRECT", body)
         self.assertIn("GEOIP,private,DIRECT,no-resolve", body)

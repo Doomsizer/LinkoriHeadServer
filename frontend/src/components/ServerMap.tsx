@@ -43,6 +43,56 @@ const COUNTRY_META: CountryMeta[] = [
   { code: "LT", country: "Литва", city: "Вильнюс", lat: 54.6872, lon: 25.2797 },
   { code: "MD", country: "Молдова", city: "Кишинев", lat: 47.0105, lon: 28.8638 },
   { code: "NO", country: "Норвегия", city: "Осло", lat: 59.9139, lon: 10.7522 },
+  { code: "PL", country: "Польша", city: "Варшава", lat: 52.2297, lon: 21.0122 },
+  { code: "GB", country: "Великобритания", city: "Лондон", lat: 51.5074, lon: -0.1278 },
+  { code: "US", country: "США", city: "Нью-Йорк", lat: 40.7128, lon: -74.006 },
+  { code: "AT", country: "Австрия", city: "Вена", lat: 48.2082, lon: 16.3738 },
+  { code: "ES", country: "Испания", city: "Мадрид", lat: 40.4168, lon: -3.7038 },
+  { code: "IE", country: "Ирландия", city: "Дублин", lat: 53.3498, lon: -6.2603 },
+  { code: "RO", country: "Румыния", city: "Бухарест", lat: 44.4268, lon: 26.1025 },
+  { code: "HU", country: "Венгрия", city: "Будапешт", lat: 47.4979, lon: 19.0402 },
+  { code: "SK", country: "Словакия", city: "Братислава", lat: 48.1486, lon: 17.1077 },
+  { code: "BG", country: "Болгария", city: "София", lat: 42.6977, lon: 23.3219 },
+  { code: "LU", country: "Люксембург", city: "Люксембург", lat: 49.6116, lon: 6.1319 },
+  { code: "PT", country: "Португалия", city: "Лиссабон", lat: 38.7223, lon: -9.1393 },
+  { code: "GR", country: "Греция", city: "Афины", lat: 37.9838, lon: 23.7275 },
+  { code: "IS", country: "Исландия", city: "Рейкьявик", lat: 64.1466, lon: -21.9426 },
+  { code: "TR", country: "Турция", city: "Стамбул", lat: 41.0082, lon: 28.9784 },
+  { code: "JP", country: "Япония", city: "Токио", lat: 35.6762, lon: 139.6503 },
+  { code: "SG", country: "Сингапур", city: "Сингапур", lat: 1.3521, lon: 103.8198 },
+  { code: "HK", country: "Гонконг", city: "Гонконг", lat: 22.3193, lon: 114.1694 },
+  { code: "KR", country: "Корея", city: "Сеул", lat: 37.5665, lon: 126.978 },
+  { code: "AU", country: "Австралия", city: "Сидней", lat: -33.8688, lon: 151.2093 },
+  { code: "BR", country: "Бразилия", city: "Сан-Паулу", lat: -23.5505, lon: -46.6333 },
+  { code: "AR", country: "Аргентина", city: "Буэнос-Айрес", lat: -34.6037, lon: -58.3816 },
+  { code: "KZ", country: "Казахстан", city: "Алматы", lat: 43.222, lon: 76.8512 },
+  { code: "UA", country: "Украина", city: "Киев", lat: 50.4501, lon: 30.5234 },
+  { code: "RS", country: "Сербия", city: "Белград", lat: 44.7866, lon: 20.4489 },
+  { code: "HR", country: "Хорватия", city: "Загреб", lat: 45.815, lon: 15.9819 },
+  { code: "SI", country: "Словения", city: "Любляна", lat: 46.0569, lon: 14.5058 },
+  { code: "RU", country: "Россия", city: "Москва", lat: 55.7558, lon: 37.6173 },
+  { code: "BY", country: "Беларусь", city: "Минск", lat: 53.9006, lon: 27.559 },
+  { code: "AM", country: "Армения", city: "Ереван", lat: 40.1792, lon: 44.4991 },
+  { code: "GE", country: "Грузия", city: "Тбилиси", lat: 41.7151, lon: 44.8271 },
+  { code: "AZ", country: "Азербайджан", city: "Баку", lat: 40.4093, lon: 49.8671 },
+  { code: "UZ", country: "Узбекистан", city: "Ташкент", lat: 41.2995, lon: 69.2401 },
+  { code: "KG", country: "Киргизия", city: "Бишкек", lat: 42.8746, lon: 74.5698 },
+  { code: "AE", country: "ОАЭ", city: "Дубай", lat: 25.2048, lon: 55.2708 },
+  { code: "IN", country: "Индия", city: "Мумбаи", lat: 19.076, lon: 72.8777 },
+  { code: "ID", country: "Индонезия", city: "Джакарта", lat: -6.2088, lon: 106.8456 },
+  { code: "MY", country: "Малайзия", city: "Куала-Лумпур", lat: 3.139, lon: 101.6869 },
+  { code: "TH", country: "Таиланд", city: "Бангкок", lat: 13.7563, lon: 100.5018 },
+  { code: "VN", country: "Вьетнам", city: "Ханой", lat: 21.0278, lon: 105.8342 },
+  { code: "PH", country: "Филиппины", city: "Манила", lat: 14.5995, lon: 120.9842 },
+  { code: "TW", country: "Тайвань", city: "Тайбэй", lat: 25.033, lon: 121.5654 },
+  { code: "NZ", country: "Новая Зеландия", city: "Окленд", lat: -36.8485, lon: 174.7633 },
+  { code: "MX", country: "Мексика", city: "Мехико", lat: 19.4326, lon: -99.1332 },
+  { code: "CL", country: "Чили", city: "Сантьяго", lat: -33.4489, lon: -70.6693 },
+  { code: "CO", country: "Колумбия", city: "Богота", lat: 4.711, lon: -74.0721 },
+  { code: "PE", country: "Перу", city: "Лима", lat: -12.0464, lon: -77.0428 },
+  { code: "ZA", country: "ЮАР", city: "Йоханнесбург", lat: -26.2041, lon: 28.0473 },
+  { code: "IL", country: "Израиль", city: "Тель-Авив", lat: 32.0853, lon: 34.7818 },
+  { code: "SA", country: "Саудовская Аравия", city: "Эр-Рияд", lat: 24.7136, lon: 46.6753 },
 ];
 
 const META_BY_CODE = new Map(COUNTRY_META.map((item) => [item.code, item]));
@@ -74,6 +124,13 @@ function listLatency(latency: number | null): string {
   return latency === null ? "—" : `${latency}`;
 }
 
+function countriesLabel(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "стране";
+  return "странах";
+}
+
 const MAP_ZOOM = 2.1;
 
 export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
@@ -87,7 +144,8 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
     );
 
     if (apiByCode.size === 0) {
-      return COUNTRY_META.map((item) => ({
+      // Пока API не ответил, показываем только базовый набор, а не весь словарь.
+      return COUNTRY_META.slice(0, 15).map((item) => ({
         ...item,
         servers: null,
         configs: null,
@@ -102,8 +160,13 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
     for (const meta of COUNTRY_META) {
       const api = apiByCode.get(meta.code);
       if (!api) continue;
+      const apiName =
+        api.country_name && api.country_name.toUpperCase() !== meta.code
+          ? api.country_name
+          : "";
       result.push({
         ...meta,
+        country: apiName || meta.country,
         servers: api.servers,
         configs: api.configs,
         latency: api.latency_ms,
@@ -114,9 +177,13 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
     // Если на карте появилась новая страна, показываем ее хотя бы в списке.
     for (const [code, api] of Array.from(apiByCode.entries())) {
       if (seen.has(code)) continue;
+      const apiName =
+        api.country_name && api.country_name.toUpperCase() !== code
+          ? api.country_name
+          : "";
       result.push({
         code,
-        country: META_BY_CODE.get(code)?.country ?? code,
+        country: apiName || META_BY_CODE.get(code)?.country || code,
         city: "",
         lat: META_BY_CODE.get(code)?.lat ?? null,
         lon: META_BY_CODE.get(code)?.lon ?? null,
@@ -131,6 +198,9 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
 
   const active = rows.find((item) => item.code === activeCode) ?? rows[0];
   if (!active) return null;
+
+  const locationsCount =
+    stats?.total_locations && stats.total_locations > 0 ? stats.total_locations : 15;
 
   const activePoint =
     active.lat !== null && active.lon !== null ? project(active.lat, active.lon) : null;
@@ -171,8 +241,8 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
             Серверы Linkori VPN на карте
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-[#9e96cc]">
-            Более 50 серверов в 15 странах. Выберите точку на карте или в списке — карта
-            приблизится к выбранной локации.
+            Более 50 серверов в {locationsCount} {countriesLabel(locationsCount)}. Выберите
+            точку на карте или в списке — карта приблизится к выбранной локации.
           </p>
         </div>
 
@@ -183,7 +253,9 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
           </div>
           <div className="h-9 w-px bg-[#8b5cf6]/25" />
           <div>
-            <dd className="font-mono text-2xl font-semibold leading-none text-[#efeaff]">15</dd>
+            <dd className="font-mono text-2xl font-semibold leading-none text-[#efeaff]">
+              {locationsCount}
+            </dd>
             <dt className="mt-1.5 text-[11px] text-[#7e75ad]">стран</dt>
           </div>
         </dl>

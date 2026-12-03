@@ -2,12 +2,13 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import User
 from billing.models import Plan, Subscription
-from nodes.models import VpnNode
+from nodes.models import NodeInbound, VpnNode
+from probes.models import WorkingPublicConfig
 from nodes.xui_sync import (
     XuiSyncError,
     _sync_single_user_on_open_client,
@@ -433,6 +434,88 @@ class SubscriptionEntriesTests(TestCase):
         entries = collect_subscription_entries(only_active=False)
 
         self.assertEqual([entry["user"].id for entry in entries], [self.active_user.id])
+
+
+@override_settings(ALLOWED_HOSTS=["testserver"])
+class PublicServerStatsTests(TestCase):
+    def setUp(self):
+        self.node = VpnNode.objects.create(
+            name="NL-public-stats",
+            country_code="NL",
+            ip_address="198.51.100.70",
+            panel_url="https://panel.example:2053",
+            panel_api_token="token",
+            is_enabled=True,
+        )
+        NodeInbound.objects.create(
+            node=self.node,
+            xui_inbound_id=1,
+            protocol=NodeInbound.Protocol.VLESS_REALITY,
+            display_name="[Pr 👑] Оранжевый",
+            connect_host="198.51.100.70",
+            connect_port=443,
+            extra_params={"pbk": "pbk", "sni": "nl.example.com", "type": "tcp"},
+            is_enabled=True,
+            last_latency_ms=120,
+        )
+
+    def _public(self, source: str, uri: str, country: str, latency: int | None = 200, active: bool = True):
+        return WorkingPublicConfig.objects.create(
+            source=source,
+            country_code=country,
+            uri=uri,
+            latency_ms=latency,
+            is_active=active,
+        )
+
+    def test_map_stats_include_active_public_configs(self):
+        de_uri = (
+            "vless://11111111-1111-1111-1111-111111111111@198.51.100.80:443"
+            "?type=tcp&security=tls&sni=de.example.com#DE public"
+        )
+        self._public("lte", de_uri, "DE", latency=200)
+        # Тот же URI с другого стенда не должен удваивать сервер.
+        self._public("wifi", de_uri, "DE", latency=210)
+        self._public(
+            "lte",
+            "vless://22222222-2222-2222-2222-222222222222@198.51.100.81:443"
+            "?type=tcp&security=tls&sni=us.example.com#US public",
+            "US",
+            latency=240,
+        )
+        # Неактивный конфиг не попадает на карту.
+        self._public(
+            "lte",
+            "vless://33333333-3333-3333-3333-333333333333@198.51.100.82:443"
+            "?type=tcp&security=tls&sni=fr.example.com#FR dead",
+            "FR",
+            latency=300,
+            active=False,
+        )
+        # Копия нашего инбаунда не должна считаться внешним сервером.
+        self._public(
+            "lte",
+            "vless://44444444-4444-4444-4444-444444444444@198.51.100.70:443"
+            "?type=tcp&security=reality&sni=nl.example.com#NL own copy",
+            "NL",
+            latency=130,
+        )
+
+        response = self.client.get("/api/nodes/")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        by_code = {item["country_code"]: item for item in payload["locations"]}
+
+        self.assertEqual(set(by_code), {"NL", "DE", "US"})
+        self.assertEqual(by_code["NL"]["servers"], 1)
+        self.assertEqual(by_code["NL"]["configs"], 1)
+        self.assertEqual(by_code["DE"]["servers"], 1)
+        self.assertEqual(by_code["DE"]["configs"], 1)
+        self.assertEqual(by_code["US"]["servers"], 1)
+        self.assertEqual(by_code["DE"]["country_name"], "Германия")
+        self.assertEqual(payload["total_locations"], 3)
+        self.assertEqual(payload["total_servers"], 3)
+        self.assertTrue(payload["has_latency"])
 
 
 class NodeAutoProvisionSignalTests(TestCase):

@@ -176,6 +176,8 @@ CLASH_HEALTH_URL = "https://cp.cloudflare.com/generate_204"
 CLASH_HEALTH_INTERVAL = 300
 CLASH_HEALTH_TOLERANCE = 100
 CLASH_AUTO_GROUP = "⭐ Автовыбор"
+CLASH_PREMIUM_GROUP = "⭐ Linkori"
+CLASH_PUBLIC_GROUP = "Публичные"
 
 
 def _build_client_dns() -> dict:
@@ -401,7 +403,10 @@ def build_subscription_payload(
     uris: list[str] = []
 
     best_inbound, _ = select_best_inbound(inbound_list)
-    if best_inbound is not None:
+    if (
+        best_inbound is not None
+        and best_inbound.health_status != NodeInbound.HealthStatus.OFFLINE
+    ):
         uris.append(
             build_inbound_uri(
                 subscription=subscription,
@@ -412,7 +417,18 @@ def build_subscription_payload(
             )
         )
     elif public_uris:
+        # Если все наши серверы лежат, автовыбор уходит на рабочий публичный.
         uris.append(_replace_uri_remark(public_uris[0], "⭐ Автовыбор"))
+    elif best_inbound is not None:
+        uris.append(
+            build_inbound_uri(
+                subscription=subscription,
+                inbound=best_inbound,
+                device_os=device_os,
+                user_agent=user_agent,
+                remark_override="⭐ Автовыбор",
+            )
+        )
 
     for inbound in inbound_list:
         uris.append(
@@ -673,6 +689,21 @@ def _trim_outbounds(outbounds: list[dict]) -> list[dict]:
     return prem + public[:room]
 
 
+def _pick_balancer_selector(outbounds: list[dict]) -> tuple[list[str], str]:
+    """
+    Наши серверы всегда первичны: balancer смотрит только на prem-.
+    Публичные остаются в конфиге как fallbackTag на случай, если все наши недоступны.
+    """
+    premium = [o for o in outbounds if o["tag"].startswith("prem-")]
+    public = [o for o in outbounds if o["tag"].startswith("pub-")]
+    if premium:
+        fallback_tag = public[0]["tag"] if public else premium[0]["tag"]
+        return ["prem-"], fallback_tag
+    if public:
+        return ["pub-"], public[0]["tag"]
+    return [], outbounds[0]["tag"]
+
+
 def _make_xray_group_config(
     remarks: str,
     outbounds: list[dict],
@@ -703,6 +734,7 @@ def _make_xray_group_config(
 
     if len(outbounds) >= 2:
         prefixes = [p for p in ("prem-", "pub-") if any(o["tag"].startswith(p) for o in outbounds)]
+        selector, fallback_tag = _pick_balancer_selector(outbounds)
         config["burstObservatory"] = {
             "subjectSelector": prefixes,
             "pingConfig": {
@@ -726,8 +758,8 @@ def _make_xray_group_config(
             "balancers": [
                 {
                     "tag": "auto-balancer",
-                    "selector": prefixes,
-                    "fallbackTag": outbounds[0]["tag"],
+                    "selector": selector,
+                    "fallbackTag": fallback_tag,
                     "strategy": {
                         "type": "leastLoad",
                         "settings": {
@@ -769,9 +801,10 @@ def build_xray_country_grouped_payload(
 ) -> str:
     """
     Собирает массив Xray JSON для Happ / INCY:
-    1) «⭐ Автовыбор» (наши премиум-ноды + лучшие публичные по странам, leastLoad + costs).
+    1) «⭐ Автовыбор»: balancer смотрит только на наш премиум (prem-), публичные
+       лежат в конфиге как fallbackTag. Если наших живых нет — трафик уходит на публичные.
     2) Страны по порядку приоритета (NL -> DE -> SE -> FI -> LV -> остальные -> Прочие),
-       внутри каждой страны — автовыбор по всем ее серверам (с приоритетом наших).
+       внутри каждой страны то же правило: сначала лучший наш сервер, публичные — резерв.
     """
     inbound_list = list(inbounds)
     pub_list = list(public_items)
@@ -812,8 +845,8 @@ def build_xray_country_grouped_payload(
 
     configs: list[dict] = []
 
-    # 1. Глобальный «⭐ Автовыбор»: наши премиум-ноды (до 10) + публичные из топ-стран,
-    #    пока не упремся в MAX_AUTO_OUTBOUNDS
+    # 1. Глобальный «⭐ Автовыбор»: наши премиум-ноды (до 10) — primary,
+    #    публичные из топ-стран добираются как fallback до MAX_AUTO_OUTBOUNDS.
     auto_outbounds: list[dict] = []
     for i, out in enumerate(prem_outbounds_all[:10]):
         cloned = dict(out)
@@ -1173,7 +1206,8 @@ def build_clash_yaml_payload(
 ) -> str:
     """
     Один Clash/Mihomo YAML с proxy-groups url-test + fallback вместо burstObservatory.
-    Используется PrizrakBox и любым клиентом, который умеет слать X-Hwid.
+    Наши серверы собраны в отдельную группу «⭐ Linkori» и всегда выбираются первыми;
+    публичные — в «Публичные» и используются только как резерв.
     """
     inbound_list = list(inbounds)
     ordered = sorted(
@@ -1183,10 +1217,12 @@ def build_clash_yaml_payload(
 
     proxies: list[dict] = []
     used_names: set[str] = set()
+    premium_names: list[str] = []
+    public_names: list[str] = []
 
-    def add_proxy(proxy: dict | None) -> None:
+    def add_proxy(proxy: dict | None) -> str | None:
         if proxy is None:
-            return
+            return None
         name = proxy["name"]
         if name in used_names:
             suffix = 2
@@ -1195,25 +1231,91 @@ def build_clash_yaml_payload(
             proxy["name"] = f"{name} #{suffix}"
         used_names.add(proxy["name"])
         proxies.append(proxy)
+        return proxy["name"]
 
     for inbound in ordered:
         if len(proxies) >= MAX_CLASH_PROXIES:
             break
-        add_proxy(_inbound_to_clash_proxy(subscription, inbound, _build_label(inbound)))
+        name = add_proxy(_inbound_to_clash_proxy(subscription, inbound, _build_label(inbound)))
+        if name:
+            premium_names.append(name)
 
     for uri in extra_uris:
         if len(proxies) >= MAX_CLASH_PROXIES:
             break
-        add_proxy(_uri_to_clash_proxy(uri, f"Pub {len(proxies) + 1}"))
+        name = add_proxy(_uri_to_clash_proxy(uri, f"Pub {len(proxies) + 1}"))
+        if name:
+            public_names.append(name)
 
     proxy_names = [p["name"] for p in proxies]
     groups: list[dict] = []
-    if proxy_names:
+    if premium_names:
+        groups.append(
+            {
+                "name": CLASH_PREMIUM_GROUP,
+                "type": "url-test",
+                "proxies": premium_names,
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+                "tolerance": CLASH_HEALTH_TOLERANCE,
+            }
+        )
+    if public_names:
+        groups.append(
+            {
+                "name": CLASH_PUBLIC_GROUP,
+                "type": "url-test",
+                "proxies": public_names,
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+                "tolerance": CLASH_HEALTH_TOLERANCE,
+            }
+        )
+
+    if premium_names and public_names:
+        groups.append(
+            {
+                "name": CLASH_AUTO_GROUP,
+                "type": "fallback",
+                "proxies": [CLASH_PREMIUM_GROUP, CLASH_PUBLIC_GROUP],
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+            }
+        )
+        groups.append(
+            {
+                "name": "Резерв",
+                "type": "fallback",
+                "proxies": [CLASH_PUBLIC_GROUP, CLASH_PREMIUM_GROUP],
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+            }
+        )
+    elif premium_names:
+        groups.append(
+            {
+                "name": CLASH_AUTO_GROUP,
+                "type": "fallback",
+                "proxies": [CLASH_PREMIUM_GROUP],
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+            }
+        )
+        groups.append(
+            {
+                "name": "Резерв",
+                "type": "fallback",
+                "proxies": [CLASH_PREMIUM_GROUP],
+                "url": CLASH_HEALTH_URL,
+                "interval": CLASH_HEALTH_INTERVAL,
+            }
+        )
+    elif public_names:
         groups.append(
             {
                 "name": CLASH_AUTO_GROUP,
                 "type": "url-test",
-                "proxies": proxy_names,
+                "proxies": public_names,
                 "url": CLASH_HEALTH_URL,
                 "interval": CLASH_HEALTH_INTERVAL,
                 "tolerance": CLASH_HEALTH_TOLERANCE,
@@ -1223,7 +1325,7 @@ def build_clash_yaml_payload(
             {
                 "name": "Резерв",
                 "type": "fallback",
-                "proxies": proxy_names,
+                "proxies": public_names,
                 "url": CLASH_HEALTH_URL,
                 "interval": CLASH_HEALTH_INTERVAL,
             }

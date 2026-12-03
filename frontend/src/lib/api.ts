@@ -107,6 +107,7 @@ export async function fetchLegalDocs(): Promise<LegalDocsResponse | null> {
 
 export interface PublicServerLocation {
   country_code: string;
+  country_name?: string;
   servers: number;
   configs: number;
   latency_ms: number | null;
