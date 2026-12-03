@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PublicServerStats } from "@/lib/api";
 
 type CountryMeta = {
@@ -136,11 +136,34 @@ const MAP_ZOOM = 2.1;
 export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
   const [activeCode, setActiveCode] = useState("NL");
   const [isZoomed, setIsZoomed] = useState(false);
+  const [liveStats, setLiveStats] = useState<PublicServerStats | null>(null);
   const mapRef = useRef<HTMLDivElement | null>(null);
+
+  // Страховка от устаревшей статической страницы: карта всегда добирает свежие данные.
+  useEffect(() => {
+    let active = true;
+
+    fetch("/api/nodes/", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: PublicServerStats | null) => {
+        if (active && data && Array.isArray(data.locations)) {
+          setLiveStats(data);
+        }
+      })
+      .catch(() => {
+        // Оставляем серверный снимок, если публичный API недоступен.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const statsData = liveStats ?? stats;
 
   const rows = useMemo<LocationRow[]>(() => {
     const apiByCode = new Map(
-      (stats?.locations ?? []).map((item) => [item.country_code.toUpperCase(), item]),
+      (statsData?.locations ?? []).map((item) => [item.country_code.toUpperCase(), item]),
     );
 
     if (apiByCode.size === 0) {
@@ -194,13 +217,15 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
     }
 
     return result;
-  }, [stats]);
+  }, [statsData]);
 
   const active = rows.find((item) => item.code === activeCode) ?? rows[0];
   if (!active) return null;
 
   const locationsCount =
-    stats?.total_locations && stats.total_locations > 0 ? stats.total_locations : 15;
+    statsData?.total_locations && statsData.total_locations > 0
+      ? statsData.total_locations
+      : 15;
 
   const activePoint =
     active.lat !== null && active.lon !== null ? project(active.lat, active.lon) : null;
@@ -326,10 +351,10 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
           <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2 rounded-full border border-[#8b5cf6]/25 bg-[#0d0720]/80 px-2.5 py-1 text-[10px] text-[#9e96cc] backdrop-blur-sm">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                stats?.has_latency ? "bg-[#7ae9eb]" : "bg-[#f472b6]"
+                statsData?.has_latency ? "bg-[#7ae9eb]" : "bg-[#f472b6]"
               }`}
             />
-            {stats?.has_latency ? "по замерам" : "ориентировочно"}
+            {statsData?.has_latency ? "по замерам" : "ориентировочно"}
           </div>
 
           {isZoomed && (

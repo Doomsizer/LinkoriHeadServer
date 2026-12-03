@@ -5,7 +5,7 @@ import { fetchPublicPlans, type PublicPlan } from "@/lib/api";
 export const revalidate = 300;
 
 const PAGE_URL = "https://linkori.org/vpn-key";
-const PAGE_TITLE = "VPN-ключ в Telegram — как купить и подключить | Linkori";
+const PAGE_TITLE = "VPN-ключ — как купить и подключить | Linkori";
 const PAGE_DESCRIPTION =
   "Как купить VPN-ключ на сайте или в Telegram-боте @linkoribot: оплата СБП или криптовалютой, подключение на iOS, Android, Windows и macOS. Тарифы от 150 ₽.";
 
@@ -153,12 +153,12 @@ export default async function VpnKeyPage() {
             Главная
           </Link>
           <span className="mx-2 text-[#8b5cf6]/60">/</span>
-          <span className="text-[#9e96cc]">VPN-ключ в Telegram</span>
+          <span className="text-[#9e96cc]">VPN-ключ</span>
         </nav>
 
         <header className="mt-6 max-w-3xl">
           <h1 className="text-3xl font-extrabold tracking-tight text-[#efeaff] sm:text-4xl">
-            VPN-ключ в Telegram: как купить и подключить
+            VPN-ключ: как купить и подключить
           </h1>
           <p className="mt-4 text-base leading-relaxed text-[#9e96cc]">
             VPN-ключ Linkori — это персональная ссылка подписки, которая появляется в личном
