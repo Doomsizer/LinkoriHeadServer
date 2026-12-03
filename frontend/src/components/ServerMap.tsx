@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PublicServerStats } from "@/lib/api";
+import { WORLD_DOTS } from "@/lib/worldDots";
 
 type CountryMeta = {
   code: string;
@@ -25,6 +26,15 @@ type LocationRow = {
 const MAP_TOP = 83;
 const MAP_BOTTOM = -58;
 const LATENCY_RANGE = "180–220";
+const MAP_VIEWBOX_WIDTH = 1100;
+const MAP_VIEWBOX_HEIGHT = 500;
+const MAX_SNAP_DISTANCE = 24;
+
+// Канада и США находятся рядом, поэтому на карте разводим их по соседним точкам суши.
+const MARKER_DOT_OVERRIDES: Record<string, readonly [number, number]> = {
+  CA: [300, 130],
+  US: [310, 160],
+};
 
 const COUNTRY_META: CountryMeta[] = [
   { code: "NL", country: "Нидерланды", city: "Амстердам", lat: 52.3676, lon: 4.9041 },
@@ -109,6 +119,39 @@ function project(lat: number, lon: number) {
     left: ((lon + 180) / 360) * 100,
     top: ((MAP_TOP - lat) / (MAP_TOP - MAP_BOTTOM)) * 100,
   };
+}
+
+function dotToPercent(x: number, y: number) {
+  return {
+    left: (x / MAP_VIEWBOX_WIDTH) * 100,
+    top: (y / MAP_VIEWBOX_HEIGHT) * 100,
+  };
+}
+
+function snapToLand(point: { left: number; top: number }) {
+  const x = (point.left / 100) * MAP_VIEWBOX_WIDTH;
+  const y = (point.top / 100) * MAP_VIEWBOX_HEIGHT;
+  let bestX = x;
+  let bestY = y;
+  let bestDistance = Number.POSITIVE_INFINITY;
+
+  for (const [dotX, dotY] of WORLD_DOTS) {
+    const distance = (dotX - x) ** 2 + (dotY - y) ** 2;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestX = dotX;
+      bestY = dotY;
+    }
+  }
+
+  if (bestDistance > MAX_SNAP_DISTANCE ** 2) return point;
+  return dotToPercent(bestX, bestY);
+}
+
+function markerPoint(lat: number, lon: number, code: string) {
+  const override = MARKER_DOT_OVERRIDES[code];
+  if (override) return dotToPercent(override[0], override[1]);
+  return snapToLand(project(lat, lon));
 }
 
 function formatCoord(value: number, axis: "lat" | "lon"): string {
@@ -230,7 +273,9 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
       : 15;
 
   const activePoint =
-    active.lat !== null && active.lon !== null ? project(active.lat, active.lon) : null;
+    active.lat !== null && active.lon !== null
+      ? markerPoint(active.lat, active.lon, active.code)
+      : null;
 
   const mapLocations = rows.filter(
     (item): item is LocationRow & { lat: number; lon: number } =>
@@ -325,7 +370,7 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
             )}
 
             {mapLocations.map((item) => {
-              const point = project(item.lat, item.lon);
+              const point = markerPoint(item.lat, item.lon, item.code);
               const isActive = item.code === active.code;
               const size = 7 + Math.min(item.servers ?? 1, 10) * 0.55;
 
