@@ -16,6 +16,7 @@ interface MeResponse {
   };
   referrals_count: number;
   referral_bonus_hours: number;
+  referral_bonus_percent: number;
   has_referrer: boolean;
   can_apply_referral: boolean;
   devices_count: number;
@@ -335,7 +336,9 @@ export default function CabinetPage() {
 
       <div className="mt-8 grid gap-5 sm:grid-cols-3">
         <div className="rounded-[22px] border border-[#8b5cf6]/25 bg-[#160e31] p-5">
-          <div className="text-xs text-[#9e96cc]">Бонус за рефералов (+15% дней)</div>
+          <div className="text-xs text-[#9e96cc]">
+            Бонус за рефералов (+{data.referral_bonus_percent ?? 25}% дней)
+          </div>
           <div className="mt-2 text-2xl font-bold text-[#7ae9eb]">
             {formatBonusTime(data.referral_bonus_hours)}
           </div>

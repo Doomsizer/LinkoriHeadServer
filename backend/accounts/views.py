@@ -548,6 +548,7 @@ class WebMeView(APIView):
                 "user": _serialize_web_user(user),
                 "referrals_count": referrals_count,
                 "referral_bonus_hours": bonus_hours,
+                "referral_bonus_percent": settings.REFERRAL_BONUS_PERCENT,
                 "has_referrer": user.referred_by_id is not None,
                 "can_apply_referral": can_apply_referral,
                 "active_subscription": serialize_subscription(sub) if sub else None,

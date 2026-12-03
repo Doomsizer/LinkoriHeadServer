@@ -215,8 +215,8 @@ elif EMAIL_HOST:
 else:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
-# Биллинг, рефералка (+15% дней) и Platega.io
-REFERRAL_BONUS_PERCENT = int(os.getenv("REFERRAL_BONUS_PERCENT", "15"))
+# Биллинг, рефералка (+25% дней) и Platega.io
+REFERRAL_BONUS_PERCENT = int(os.getenv("REFERRAL_BONUS_PERCENT", "25"))
 PAYMENT_PENDING_TTL_MINUTES = int(os.getenv("PAYMENT_PENDING_TTL_MINUTES", "20"))
 PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "platega").lower()
 ALLOW_STUB_PAYMENTS = os.getenv("ALLOW_STUB_PAYMENTS", "0") == "1"
