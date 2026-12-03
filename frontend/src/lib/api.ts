@@ -111,6 +111,8 @@ export interface PublicServerLocation {
   servers: number;
   configs: number;
   latency_ms: number | null;
+  lat?: number | null;
+  lon?: number | null;
 }
 
 export interface PublicServerStats {

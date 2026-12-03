@@ -6,7 +6,12 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import User
-from billing.models import Plan, Subscription
+from billing.models import Plan, Subscription, SubscriptionLocation
+from billing.subscription_locations import (
+    clear_location_cache,
+    get_active_locations,
+    get_subscription_country_rank,
+)
 from nodes.models import NodeInbound, VpnNode
 from probes.models import WorkingPublicConfig
 from nodes.xui_sync import (
@@ -436,6 +441,52 @@ class SubscriptionEntriesTests(TestCase):
         self.assertEqual([entry["user"].id for entry in entries], [self.active_user.id])
 
 
+class SubscriptionLocationDefaultsTests(TestCase):
+    def setUp(self):
+        clear_location_cache()
+
+    def tearDown(self):
+        clear_location_cache()
+
+    def test_default_locations_match_requested_set(self):
+        codes = [item["country_code"] for item in get_active_locations()]
+        self.assertEqual(len(codes), 15)
+        for code in ("US", "JP", "SG", "HK"):
+            self.assertIn(code, codes)
+        for code in ("CZ", "DK", "MD", "LT", "EU"):
+            self.assertNotIn(code, codes)
+
+    def test_seed_command_creates_default_locations(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        call_command("seed_subscription_locations", stdout=StringIO())
+        self.assertEqual(SubscriptionLocation.objects.count(), 15)
+
+    def test_admin_rows_replace_defaults_and_keep_priority(self):
+        SubscriptionLocation.objects.create(
+            country_code="us",
+            name="США",
+            priority=1,
+            lat=40.7128,
+            lon=-74.006,
+        )
+        SubscriptionLocation.objects.create(
+            country_code="JP",
+            name="Япония",
+            priority=2,
+            lat=35.6762,
+            lon=139.6503,
+        )
+
+        locations = get_active_locations()
+        self.assertEqual([item["country_code"] for item in locations], ["US", "JP"])
+        self.assertEqual(get_subscription_country_rank("US")[:2], (0, 0))
+        self.assertEqual(get_subscription_country_rank("JP")[:2], (0, 1))
+        self.assertEqual(get_subscription_country_rank("NL")[:2], (1, 1000))
+
+
 @override_settings(ALLOWED_HOSTS=["testserver"])
 class PublicServerStatsTests(TestCase):
     def setUp(self):
@@ -491,6 +542,14 @@ class PublicServerStatsTests(TestCase):
             "FR",
             latency=300,
             active=False,
+        )
+        # Страна вне списка доступных локаций не попадает ни в подписку, ни на карту.
+        self._public(
+            "lte",
+            "vless://66666666-6666-6666-6666-666666666666@198.51.100.83:443"
+            "?type=tcp&security=tls&sni=cz.example.com#CZ public",
+            "CZ",
+            latency=220,
         )
         # Копия нашего инбаунда не должна считаться внешним сервером.
         self._public(

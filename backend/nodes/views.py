@@ -6,6 +6,10 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from billing.subscription_locations import (
+    MAX_SUBSCRIPTION_LOCATIONS,
+    get_active_locations,
+)
 from probes.country_utils import COUNTRY_NAMES_RU, detect_country_code
 from probes.models import WorkingPublicConfig
 
@@ -34,22 +38,29 @@ class PublicServerStatsView(APIView):
     """
     Публичная сводка по серверам без раскрытия IP, портов и конфигураций.
 
-    Считает два источника:
+    Показывает только локации, включенные в админке «Локации подписки»
+    (не больше 15), и суммирует:
     - наши включенные инбаунды (VpnNode/NodeInbound);
-    - рабочие внешние конфиги, которые подтвердили тестовые стенды
-      (WorkingPublicConfig.is_active=True).
+    - рабочие внешние конфиги, подтвержденные тестовыми стендами
+      (WorkingPublicConfig.is_active=True), с учетом allow_public/max_public.
     """
 
     authentication_classes = []
     permission_classes = [AllowAny]
 
     def get(self, request):
+        active_locations = get_active_locations(MAX_SUBSCRIPTION_LOCATIONS)
+        allowed = {item["country_code"]: item for item in active_locations}
         buckets: dict[str, dict] = defaultdict(
             lambda: {"servers": 0, "configs": 0, "latencies": []}
         )
 
         own_rows = (
-            NodeInbound.objects.filter(is_enabled=True, node__is_enabled=True)
+            NodeInbound.objects.filter(
+                is_enabled=True,
+                node__is_enabled=True,
+                node__country_code__in=list(allowed),
+            )
             .values("node__country_code")
             .annotate(
                 servers=Count("node", distinct=True),
@@ -63,7 +74,7 @@ class PublicServerStatsView(APIView):
 
         for row in own_rows:
             code = (row["node__country_code"] or "").upper().strip()
-            if not code:
+            if code not in allowed:
                 continue
             bucket = buckets[code]
             bucket["servers"] += row["servers"]
@@ -87,6 +98,7 @@ class PublicServerStatsView(APIView):
 
         seen_config_keys: set[str] = set()
         seen_server_keys: set[tuple[str, str, int] | str] = set()
+        public_counts: dict[str, int] = defaultdict(int)
 
         public_configs = (
             WorkingPublicConfig.objects.filter(is_active=True)
@@ -118,6 +130,17 @@ class PublicServerStatsView(APIView):
             if not code or code == "ZZ":
                 continue
 
+            location = allowed.get(code)
+            if location is None or not location.get("allow_public"):
+                continue
+            try:
+                max_public = max(0, int(location.get("max_public") or 0))
+            except (TypeError, ValueError):
+                max_public = 0
+            if max_public <= 0 or public_counts[code] >= max_public:
+                continue
+            public_counts[code] += 1
+
             bucket = buckets[code]
             bucket["configs"] += 1
 
@@ -130,23 +153,26 @@ class PublicServerStatsView(APIView):
                 bucket["latencies"].append(float(config.latency_ms))
 
         locations = []
-        for code, bucket in buckets.items():
-            if bucket["servers"] <= 0 and bucket["configs"] <= 0:
+        for location in active_locations:
+            code = location["country_code"]
+            bucket = buckets.get(code)
+            if bucket is None or (bucket["servers"] <= 0 and bucket["configs"] <= 0):
                 continue
             latencies = bucket["latencies"]
+            name = (location.get("name") or "").strip() or COUNTRY_NAMES_RU.get(code, code)
             locations.append(
                 {
                     "country_code": code,
-                    "country_name": COUNTRY_NAMES_RU.get(code, code),
+                    "country_name": name,
                     "servers": bucket["servers"],
                     "configs": bucket["configs"],
                     "latency_ms": round(sum(latencies) / len(latencies))
                     if latencies
                     else None,
+                    "lat": location.get("lat"),
+                    "lon": location.get("lon"),
                 }
             )
-
-        locations.sort(key=lambda item: (item["country_code"],))
 
         return Response(
             {

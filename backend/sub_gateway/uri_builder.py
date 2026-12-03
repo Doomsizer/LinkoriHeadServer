@@ -6,8 +6,13 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 from billing.models import Subscription
+from billing.subscription_locations import (
+    MAX_SUBSCRIPTION_LOCATIONS,
+    get_allowed_country_codes,
+    get_location_display,
+    get_subscription_country_rank,
+)
 from nodes.models import NodeInbound
-from probes.country_utils import get_country_display, get_country_rank
 
 MAX_AUTO_OUTBOUNDS = 18
 
@@ -806,8 +811,17 @@ def build_xray_country_grouped_payload(
     2) Страны по порядку приоритета (NL -> DE -> SE -> FI -> LV -> остальные -> Прочие),
        внутри каждой страны то же правило: сначала лучший наш сервер, публичные — резерв.
     """
-    inbound_list = list(inbounds)
-    pub_list = list(public_items)
+    allowed = get_allowed_country_codes(MAX_SUBSCRIPTION_LOCATIONS)
+    inbound_list = [
+        inbound
+        for inbound in inbounds
+        if (inbound.node.country_code or "").upper().strip() in allowed
+    ]
+    pub_list = [
+        item
+        for item in public_items
+        if (item.get("country_code") or "").upper().strip() in allowed
+    ]
 
     # Сначала строим пулы по странам
     country_groups: dict[str, list[dict]] = {}
@@ -853,7 +867,10 @@ def build_xray_country_grouped_payload(
         cloned["tag"] = f"prem-{i}"
         auto_outbounds.append(cloned)
 
-    sorted_country_codes = sorted(country_groups.keys(), key=get_country_rank)
+    sorted_country_codes = sorted(
+        country_groups.keys(),
+        key=lambda code: get_subscription_country_rank(code, MAX_SUBSCRIPTION_LOCATIONS),
+    )
 
     pub_counter = 0
     round_idx = 0
@@ -885,7 +902,10 @@ def build_xray_country_grouped_payload(
     }
     config_order = sorted(
         (cc for cc in sorted_country_codes if country_groups[cc]),
-        key=lambda cc: (0 if cc in our_countries else 1, get_country_rank(cc)),
+        key=lambda cc: (
+            0 if cc in our_countries else 1,
+            get_subscription_country_rank(cc, MAX_SUBSCRIPTION_LOCATIONS),
+        ),
     )
 
     budget = MAX_XRAY_CONFIGS - len(configs)
@@ -894,7 +914,7 @@ def build_xray_country_grouped_payload(
             break
         configs.append(
             _make_xray_group_config(
-                remarks=get_country_display(cc),
+                remarks=get_location_display(cc, MAX_SUBSCRIPTION_LOCATIONS),
                 outbounds=country_groups[cc],
             )
         )
@@ -1209,7 +1229,12 @@ def build_clash_yaml_payload(
     Наши серверы собраны в отдельную группу «⭐ Linkori» и всегда выбираются первыми;
     публичные — в «Публичные» и используются только как резерв.
     """
-    inbound_list = list(inbounds)
+    allowed = get_allowed_country_codes(MAX_SUBSCRIPTION_LOCATIONS)
+    inbound_list = [
+        inbound
+        for inbound in inbounds
+        if (inbound.node.country_code or "").upper().strip() in allowed
+    ]
     ordered = sorted(
         inbound_list,
         key=lambda inb: _inbound_preference_key(inb),

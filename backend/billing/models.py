@@ -51,6 +51,70 @@ class Plan(models.Model):
         return f"{self.name} ({self.code})"
 
 
+class SubscriptionLocation(models.Model):
+    """
+    Доступная локация подписки и карты.
+
+    Порядок priority задает приоритет в подписке. В подписку попадает
+    не больше MAX_SUBSCRIPTION_LOCATIONS включенных локаций.
+    """
+
+    country_code = models.CharField(
+        max_length=8,
+        unique=True,
+        verbose_name="Код страны",
+        help_text="ISO-код: NL, DE, US, JP, SG, HK и т.п.",
+    )
+    name = models.CharField(max_length=64, verbose_name="Название на сайте")
+    priority = models.PositiveSmallIntegerField(
+        default=100,
+        db_index=True,
+        verbose_name="Приоритет (меньше = выше)",
+    )
+    is_enabled = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Доступна в подписке",
+    )
+    allow_public = models.BooleanField(
+        default=True,
+        verbose_name="Разрешать чужие серверы",
+        help_text="Если выключено, в локации остаются только наши Premium-серверы.",
+    )
+    max_public = models.PositiveSmallIntegerField(
+        default=8,
+        verbose_name="Максимум чужих серверов",
+        help_text="Сколько публичных конфигов показывать и добавлять в подписку.",
+    )
+    lat = models.FloatField(null=True, blank=True, verbose_name="Широта для карты")
+    lon = models.FloatField(null=True, blank=True, verbose_name="Долгота для карты")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создана")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлена")
+
+    class Meta:
+        verbose_name = "Локация подписки"
+        verbose_name_plural = "Локации подписки"
+        ordering = ["priority", "country_code"]
+
+    def save(self, *args, **kwargs):
+        self.country_code = (self.country_code or "").upper().strip()
+        super().save(*args, **kwargs)
+        from .subscription_locations import clear_location_cache
+
+        clear_location_cache()
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        from .subscription_locations import clear_location_cache
+
+        clear_location_cache()
+        return result
+
+    def __str__(self) -> str:
+        state = "" if self.is_enabled else " (выключена)"
+        return f"{self.country_code} — {self.name}{state}"
+
+
 class Subscription(models.Model):
     class Status(models.TextChoices):
         ACTIVE = "active", "Активна"

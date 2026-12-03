@@ -14,11 +14,17 @@ from django.utils import timezone
 from django.views import View
 
 from billing.models import Subscription, SubscriptionDevice
+from billing.subscription_locations import (
+    MAX_SUBSCRIPTION_LOCATIONS,
+    get_allowed_country_codes,
+    get_location_map,
+    get_location_max_public,
+    get_subscription_country_rank,
+)
 from nodes.models import NodeInbound
 from probes.country_utils import (
     detect_country_code,
     extract_origin_bucket,
-    get_country_rank,
 )
 from probes.models import WorkingPublicConfig
 
@@ -37,7 +43,6 @@ HWID_REGEX = re.compile(r"^[a-zA-Z0-9=_-]{8,128}$")
 
 MAX_ITEMS_GENERAL_SUB = 40
 TAIL_EXTRA_COUNTRIES_COUNT = 5
-MAX_PUBLIC_PER_COUNTRY_IN_XRAY = 8
 
 # Hidify удален: подписка у него не работает (не шлет X-Hwid и не понимает наш формат).
 # PrizrakBox — единственный из mihomo-семейства клиент, который официально шлет
@@ -188,16 +193,20 @@ def _inbound_protocol_family(inbound: NodeInbound) -> str:
     return inbound.protocol
 
 
-def _select_live_inbounds() -> list[NodeInbound]:
-    inbounds = list(
-        NodeInbound.objects.select_related("node").filter(
+def _select_live_inbounds(apply_location_filter: bool = True) -> list[NodeInbound]:
+    allowed = get_allowed_country_codes(MAX_SUBSCRIPTION_LOCATIONS)
+    inbounds = [
+        inbound
+        for inbound in NodeInbound.objects.select_related("node").filter(
             is_enabled=True,
             node__is_enabled=True,
         )
-    )
+        if not apply_location_filter
+        or (inbound.node.country_code or "").upper().strip() in allowed
+    ]
 
     def inbound_sort_key(inb: NodeInbound):
-        tier, c_prio, c_code = get_country_rank(inb.node.country_code)
+        tier, c_prio, c_code = get_subscription_country_rank(inb.node.country_code)
         lat = inb.last_latency_ms
         return (
             tier,
@@ -276,6 +285,7 @@ def _get_public_candidates() -> list[dict]:
         own_endpoint_keys.add((fam, inb.connect_host.lower(), int(inb.connect_port)))
         own_endpoint_keys.add((fam, str(inb.node.ip_address).lower(), int(inb.connect_port)))
 
+    allowed = get_location_map(MAX_SUBSCRIPTION_LOCATIONS)
     qs = WorkingPublicConfig.objects.filter(is_active=True).order_by("id")
 
     candidates_by_hash: dict[str, dict] = {}
@@ -287,7 +297,10 @@ def _get_public_candidates() -> list[dict]:
                 continue
 
         cc = (cfg.country_code or "").upper().strip() or detect_country_code(cfg.uri)
-        tier, c_prio, c_code = get_country_rank(cc)
+        location = allowed.get(cc)
+        if location is None or not location.get("allow_public"):
+            continue
+        tier, c_prio, c_code = get_subscription_country_rank(cc, MAX_SUBSCRIPTION_LOCATIONS)
         proto_fam = _uri_protocol_family(cfg.uri)
         origin_key = extract_origin_bucket(cfg.origin_source, cfg.uri)
         lat = cfg.latency_ms if cfg.latency_ms is not None else 10**9
@@ -310,7 +323,7 @@ def _get_public_candidates() -> list[dict]:
 
 def _select_grouped_public_items_for_xray() -> list[dict]:
     """
-    Для Happ/INCY берем ВСЕ доступные страны и до MAX_PUBLIC_PER_COUNTRY_IN_XRAY (15)
+    Для Happ/INCY берем доступные страны из админки и до max_public
     разнообразных серверов (по протоколам и источникам) внутри каждой страны.
     """
     pool = _get_public_candidates()
@@ -322,10 +335,16 @@ def _select_grouped_public_items_for_xray() -> list[dict]:
         by_country.setdefault(item["country_code"], []).append(item)
 
     result: list[dict] = []
-    for cc in sorted(by_country.keys(), key=get_country_rank):
+    for cc in sorted(
+        by_country.keys(),
+        key=lambda code: get_subscription_country_rank(code, MAX_SUBSCRIPTION_LOCATIONS),
+    ):
+        limit = get_location_max_public(cc, MAX_SUBSCRIPTION_LOCATIONS)
+        if limit <= 0:
+            continue
         chosen, _ = _pick_diverse(
             by_country[cc],
-            limit=MAX_PUBLIC_PER_COUNTRY_IN_XRAY,
+            limit=limit,
             prefer_distinct_tiers=False,
         )
         chosen.sort(key=lambda x: (x["proto"], x["latency"], x["id"]))
@@ -609,7 +628,9 @@ class SubscriptionGatewayView(View):
         трафик пользователей. Ни HWID, ни срок действия, ни лимит устройств не проверяются.
         """
         user_agent = request.headers.get("User-Agent", "").strip()[:255]
-        inbounds = _select_live_inbounds()
+        # Админская тестовая подписка показывает все наши инбаунды, включая
+        # локации, выключенные из пользовательской подписки.
+        inbounds = _select_live_inbounds(apply_location_filter=False)
 
         items: list[tuple[NodeInbound, str]] = []
         for inbound in inbounds:

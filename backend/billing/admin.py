@@ -1,7 +1,14 @@
 from django.contrib import admin
 from django.db import transaction
 
-from .models import Payment, Plan, ReferralReward, Subscription, SubscriptionDevice
+from .models import (
+    Payment,
+    Plan,
+    ReferralReward,
+    Subscription,
+    SubscriptionDevice,
+    SubscriptionLocation,
+)
 from .tasks import provision_subscription_to_panels
 
 
@@ -28,6 +35,70 @@ class PlanAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "is_trial", "duration_days")
     search_fields = ("code", "name", "description")
     ordering = ("sort_order", "price_kopeks")
+
+
+@admin.register(SubscriptionLocation)
+class SubscriptionLocationAdmin(admin.ModelAdmin):
+    list_display = (
+        "country_code",
+        "name",
+        "priority",
+        "is_enabled",
+        "allow_public",
+        "max_public",
+        "lat",
+        "lon",
+    )
+    list_editable = ("priority", "is_enabled", "allow_public", "max_public")
+    list_filter = ("is_enabled", "allow_public")
+    search_fields = ("country_code", "name")
+    ordering = ("priority", "country_code")
+    actions = ("seed_defaults",)
+    fieldsets = (
+        (
+            "Локация",
+            {
+                "fields": ("country_code", "name", "priority", "is_enabled"),
+                "description": (
+                    "В подписку и на карту попадает не больше 15 включенных локаций. "
+                    "Порядок задается полем «Приоритет»."
+                ),
+            },
+        ),
+        (
+            "Серверы",
+            {
+                "fields": ("allow_public", "max_public"),
+                "description": (
+                    "Если выключить «Разрешать чужие серверы», в локации останутся "
+                    "только наши Premium-серверы."
+                ),
+            },
+        ),
+        (
+            "Карта",
+            {
+                "fields": ("lat", "lon"),
+                "description": "Координаты точки на карте. Можно оставить пустыми.",
+            },
+        ),
+    )
+
+    @admin.action(description="Заполнить стандартными локациями")
+    def seed_defaults(self, request, queryset):
+        from .subscription_locations import seed_default_locations
+
+        created, existing = seed_default_locations(force=True)
+        self.message_user(
+            request,
+            f"Создано локаций: {created}, уже было: {existing}.",
+        )
+
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(request, queryset)
+        from .subscription_locations import clear_location_cache
+
+        clear_location_cache()
 
 
 class SubscriptionDeviceInline(admin.TabularInline):
