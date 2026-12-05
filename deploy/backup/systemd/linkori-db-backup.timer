@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Linkori PostgreSQL backup daily
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=10min
+AccuracySec=1min
+Persistent=true
+Unit=linkori-db-backup.service
+
+[Install]
+WantedBy=timers.target

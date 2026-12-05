@@ -34,6 +34,7 @@ db.sqlite3-journal
 staticfiles/
 backend/staticfiles/
 media/
+backups/
 
 # Node / Next.js
 node_modules/
