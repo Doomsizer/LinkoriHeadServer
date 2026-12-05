@@ -34,7 +34,7 @@ services:
     env_file:
       - ./backend/.env
     command: >
-      sh -c "python manage.py migrate --noinput &&
+      sh -c "python manage.py migrate --run-syncdb --noinput &&
              (python manage.py seed_subscription_locations || echo 'WARN: subscription locations seed failed') &&
              (python manage.py seed_adfree_servers || echo 'WARN: adfree servers seed failed') &&
              python manage.py collectstatic --noinput &&
