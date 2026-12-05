@@ -2,6 +2,7 @@ import secrets
 import uuid
 
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -444,3 +445,90 @@ class ReferralReward(models.Model):
 
     def __str__(self) -> str:
         return f"{self.referrer} +{self.bonus_hours} ч. от {self.referred_user}"
+
+
+class PromoCode(models.Model):
+    code = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        verbose_name="Промокод",
+    )
+    days = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        verbose_name="Дней к подписке",
+    )
+    plan = models.ForeignKey(
+        Plan,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="promo_codes",
+        verbose_name="Тариф для новой подписки",
+        help_text=(
+            "Если у пользователя нет подписки, она будет создана на этом тарифе. "
+            "Если тариф не выбран, берется самый дешевый активный."
+        ),
+    )
+    is_active = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Активен",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создан")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлен")
+
+    class Meta:
+        verbose_name = "Промокод"
+        verbose_name_plural = "Промокоды"
+        ordering = ["-created_at"]
+
+    def clean(self):
+        super().clean()
+        self.code = (self.code or "").strip().upper()
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or "").strip().upper()
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.code} (+{self.days} дн.)"
+
+
+class PromoCodeRedemption(models.Model):
+    promo = models.ForeignKey(
+        PromoCode,
+        on_delete=models.CASCADE,
+        related_name="redemptions",
+        verbose_name="Промокод",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="promo_redemptions",
+        verbose_name="Пользователь",
+    )
+    days = models.PositiveIntegerField(default=0, verbose_name="Начислено дней")
+    subscription = models.ForeignKey(
+        Subscription,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="promo_redemptions",
+        verbose_name="Подписка",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Дата активации")
+
+    class Meta:
+        verbose_name = "Активация промокода"
+        verbose_name_plural = "Активации промокодов"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["promo", "user"],
+                name="uniq_promo_redemption_per_user",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.promo.code} -> {self.user} (+{self.days} дн.)"

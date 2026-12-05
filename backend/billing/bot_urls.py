@@ -9,6 +9,7 @@ from .bot_views import (
     BotPlanDetailView,
     BotPlanListView,
     BotProfileView,
+    BotPromoRedeemView,
     BotSubscriptionView,
     BotUserListView,
 )
@@ -16,6 +17,7 @@ from .bot_views import (
 urlpatterns = [
     path("profile/<int:telegram_id>/", BotProfileView.as_view(), name="bot-profile"),
     path("users/", BotUserListView.as_view(), name="bot-users"),
+    path("promo/redeem/", BotPromoRedeemView.as_view(), name="bot-promo-redeem"),
     path("plans/", BotPlanListView.as_view(), name="bot-plans"),
     path("plans/<int:plan_id>/", BotPlanDetailView.as_view(), name="bot-plan-detail"),
     path("payments/create/", BotPaymentCreateView.as_view(), name="bot-payment-create"),

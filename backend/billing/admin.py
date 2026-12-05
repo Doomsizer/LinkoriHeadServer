@@ -1,11 +1,14 @@
 from django.contrib import admin
 from django.db import transaction
+from django.db.models import Count
 
 from .forms import SubscriptionLocationAdminForm
 from .models import (
     AdFreeServer,
     Payment,
     Plan,
+    PromoCode,
+    PromoCodeRedemption,
     ReferralReward,
     Subscription,
     SubscriptionDevice,
@@ -290,3 +293,40 @@ class ReferralRewardAdmin(admin.ModelAdmin):
     )
     raw_id_fields = ("referrer", "referred_user", "payment")
     readonly_fields = ("created_at",)
+
+
+@admin.register(PromoCode)
+class PromoCodeAdmin(admin.ModelAdmin):
+    list_display = ("code", "days", "plan", "is_active", "used_count", "created_at")
+    list_filter = ("is_active", "created_at")
+    search_fields = ("code",)
+    readonly_fields = ("created_at", "updated_at", "used_count")
+    ordering = ("-created_at",)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_used_count=Count("redemptions"))
+
+    @admin.display(description="Использований", ordering="_used_count")
+    def used_count(self, obj):
+        count = getattr(obj, "_used_count", None)
+        if count is None:
+            return obj.redemptions.count() if obj.pk else 0
+        return count
+
+
+@admin.register(PromoCodeRedemption)
+class PromoCodeRedemptionAdmin(admin.ModelAdmin):
+    list_display = ("id", "promo", "user", "days", "created_at")
+    list_filter = ("created_at",)
+    search_fields = (
+        "=promo__code",
+        "=user__telegram_id",
+        "user__telegram_username",
+        "user__email",
+    )
+    raw_id_fields = ("promo", "user", "subscription")
+    readonly_fields = ("promo", "user", "days", "subscription", "created_at")
+    list_select_related = ("promo", "user")
+
+    def has_add_permission(self, request):
+        return False

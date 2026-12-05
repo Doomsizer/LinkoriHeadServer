@@ -1,11 +1,18 @@
+import json
 from datetime import timedelta
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import User
-from billing.models import Payment, Plan, Subscription
-from billing.services import apply_referral_reward
+from billing.models import (
+    Payment,
+    Plan,
+    PromoCode,
+    PromoCodeRedemption,
+    Subscription,
+)
+from billing.services import BillingError, apply_referral_reward, redeem_promo_code
 
 
 class ReferralRewardTests(TestCase):
@@ -47,6 +54,66 @@ class ReferralRewardTests(TestCase):
         granted = subscription.expires_at - before
         self.assertGreaterEqual(granted, timedelta(hours=180))
         self.assertLess(granted, timedelta(hours=180, minutes=1))
+
+
+class PromoCodeTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="promo_user", telegram_id=9301)
+        self.plan = Plan.objects.create(
+            code="promo_month",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=30000,
+            max_devices=3,
+        )
+        self.promo = PromoCode.objects.create(
+            code="welcome",
+            days=7,
+            plan=self.plan,
+        )
+
+    def test_redeem_creates_subscription_and_tracks_redemption(self):
+        before = timezone.now()
+
+        subscription, promo, days = redeem_promo_code(self.user, " welcome ")
+
+        self.assertEqual(promo.code, "WELCOME")
+        self.assertEqual(days, 7)
+        self.assertEqual(subscription.plan, self.plan)
+        self.assertEqual(subscription.status, Subscription.Status.ACTIVE)
+        self.assertGreaterEqual(subscription.expires_at - before, timedelta(days=7))
+        self.assertEqual(
+            PromoCodeRedemption.objects.filter(promo=promo, user=self.user).count(),
+            1,
+        )
+
+    def test_same_code_cannot_be_redeemed_twice(self):
+        redeem_promo_code(self.user, "WELCOME")
+
+        with self.assertRaises(BillingError):
+            redeem_promo_code(self.user, "WELCOME")
+
+        self.assertEqual(
+            PromoCodeRedemption.objects.filter(promo=self.promo, user=self.user).count(),
+            1,
+        )
+
+    @override_settings(BOT_API_TOKEN="test-bot-token")
+    def test_redeem_endpoint_returns_subscription(self):
+        response = self.client.post(
+            "/api/bot/promo/redeem/",
+            data=json.dumps(
+                {"telegram_id": self.user.telegram_id, "code": "welcome"}
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer test-bot-token",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["code"], "WELCOME")
+        self.assertEqual(data["days"], 7)
+        self.assertEqual(data["subscription"]["status"], "active")
 
 
 class BotUserListTests(TestCase):

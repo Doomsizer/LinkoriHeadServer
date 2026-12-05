@@ -12,6 +12,8 @@ from accounts.services import AccountLinkError, attach_or_merge_email
 from .models import (
     Payment,
     Plan,
+    PromoCode,
+    PromoCodeRedemption,
     ReferralReward,
     Subscription,
     generate_payment_id,
@@ -211,6 +213,74 @@ def apply_referral_reward(payment: Payment) -> ReferralReward | None:
     ref_sub_id_str = str(ref_sub.id)
     transaction.on_commit(lambda: provision_subscription_to_panels.delay(ref_sub_id_str))
     return reward
+
+
+def redeem_promo_code(
+    user: User,
+    raw_code: str,
+) -> tuple[Subscription, PromoCode, int]:
+    code = (raw_code or "").strip().upper()
+    if not code:
+        raise BillingError("Введите промокод.")
+
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=user.pk)
+        promo = PromoCode.objects.select_for_update().filter(code=code).first()
+        if promo is None:
+            raise BillingError("Промокод не найден.")
+        if not promo.is_active:
+            raise BillingError("Промокод неактивен.")
+        if promo.days <= 0:
+            raise BillingError("Промокод настроен некорректно.")
+        if PromoCodeRedemption.objects.filter(promo=promo, user=user).exists():
+            raise BillingError("Вы уже использовали этот промокод.")
+
+        latest_sub = (
+            Subscription.objects.select_related("plan")
+            .filter(user=user)
+            .order_by("-expires_at")
+            .first()
+        )
+
+        if latest_sub is not None:
+            plan = latest_sub.plan
+        else:
+            plan = promo.plan
+            if plan is None:
+                plan = (
+                    Plan.objects.filter(is_active=True, is_trial=False)
+                    .order_by("price_kopeks", "id")
+                    .first()
+                )
+            if plan is None:
+                plan = (
+                    Plan.objects.filter(is_active=True)
+                    .order_by("price_kopeks", "id")
+                    .first()
+                )
+            if plan is None:
+                raise BillingError("Нет доступного тарифа для активации промокода.")
+
+        subscription = extend_subscription_by_timedelta(
+            user=user,
+            delta=timedelta(days=promo.days),
+            plan=plan,
+            reset_traffic_if_expired=True,
+        )
+
+        redemption = PromoCodeRedemption.objects.create(
+            promo=promo,
+            user=user,
+            days=promo.days,
+            subscription=subscription,
+        )
+
+        sub_id_str = str(subscription.id)
+        transaction.on_commit(
+            lambda: provision_subscription_to_panels.delay(sub_id_str)
+        )
+
+    return subscription, promo, redemption.days
 
 
 def _resolve_platega_email(user: User, explicit_email: str = "") -> str:

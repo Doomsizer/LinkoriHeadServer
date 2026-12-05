@@ -13,6 +13,7 @@ from .services import (
     finalize_paid_payment,
     format_iso_utc,
     get_active_subscription,
+    redeem_promo_code,
     serialize_plan,
     serialize_subscription,
     sync_payment_status_with_provider,
@@ -35,6 +36,11 @@ class BotPaymentCreateSerializer(serializers.Serializer):
             "invalid": "Укажите корректный Email.",
         },
     )
+
+
+class BotPromoRedeemSerializer(serializers.Serializer):
+    telegram_id = serializers.IntegerField(min_value=1)
+    code = serializers.CharField(max_length=64, trim_whitespace=True)
 
 
 class BotProfileView(APIView):
@@ -111,6 +117,43 @@ class BotUserListView(APIView):
                     for row in rows
                 ],
                 "next_after_id": next_after_id,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class BotPromoRedeemView(APIView):
+    authentication_classes = []
+    permission_classes = [HasBotToken]
+
+    def post(self, request):
+        serializer = BotPromoRedeemSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = User.objects.filter(
+            telegram_id=serializer.validated_data["telegram_id"]
+        ).first()
+        if user is None:
+            return Response(
+                {"detail": "Пользователь не найден"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            subscription, promo, days = redeem_promo_code(
+                user=user,
+                raw_code=serializer.validated_data["code"],
+            )
+        except BillingError as exc:
+            return Response({"detail": str(exc)}, status=exc.status_code)
+
+        return Response(
+            {
+                "status": "ok",
+                "code": promo.code,
+                "days": days,
+                "expires_at": format_iso_utc(subscription.expires_at),
+                "subscription": serialize_subscription(subscription),
             },
             status=status.HTTP_200_OK,
         )
