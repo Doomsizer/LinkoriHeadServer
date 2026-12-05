@@ -47,3 +47,35 @@ class ReferralRewardTests(TestCase):
         granted = subscription.expires_at - before
         self.assertGreaterEqual(granted, timedelta(hours=180))
         self.assertLess(granted, timedelta(hours=180, minutes=1))
+
+
+class BotUserListTests(TestCase):
+    def setUp(self):
+        self.first = User.objects.create_user(username="bot_user_1", telegram_id=9101)
+        self.second = User.objects.create_user(username="bot_user_2", telegram_id=9102)
+        User.objects.create_user(username="web_only", telegram_id=None)
+
+    @override_settings(BOT_API_TOKEN="test-bot-token")
+    def test_returns_paginated_telegram_ids(self):
+        response = self.client.get(
+            "/api/bot/users/?limit=1",
+            HTTP_AUTHORIZATION="Bearer test-bot-token",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(len(data["results"]), 1)
+        self.assertEqual(data["results"][0]["telegram_id"], self.first.telegram_id)
+        self.assertEqual(data["next_after_id"], self.first.id)
+
+        response = self.client.get(
+            f"/api/bot/users/?limit=1&after_id={data['next_after_id']}",
+            HTTP_AUTHORIZATION="Bearer test-bot-token",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(len(data["results"]), 1)
+        self.assertEqual(data["results"][0]["telegram_id"], self.second.telegram_id)
+        self.assertIsNone(data["next_after_id"])

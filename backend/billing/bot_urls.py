@@ -10,10 +10,12 @@ from .bot_views import (
     BotPlanListView,
     BotProfileView,
     BotSubscriptionView,
+    BotUserListView,
 )
 
 urlpatterns = [
     path("profile/<int:telegram_id>/", BotProfileView.as_view(), name="bot-profile"),
+    path("users/", BotUserListView.as_view(), name="bot-users"),
     path("plans/", BotPlanListView.as_view(), name="bot-plans"),
     path("plans/<int:plan_id>/", BotPlanDetailView.as_view(), name="bot-plan-detail"),
     path("payments/create/", BotPaymentCreateView.as_view(), name="bot-payment-create"),

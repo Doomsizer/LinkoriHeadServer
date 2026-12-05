@@ -76,6 +76,46 @@ class BotProfileView(APIView):
         )
 
 
+class BotUserListView(APIView):
+    authentication_classes = []
+    permission_classes = [HasBotToken]
+
+    def get(self, request):
+        try:
+            after_id = max(0, int(request.query_params.get("after_id", "0")))
+        except (TypeError, ValueError):
+            after_id = 0
+
+        try:
+            limit = int(request.query_params.get("limit", "1000"))
+        except (TypeError, ValueError):
+            limit = 1000
+        limit = max(1, min(limit, 5000))
+
+        base_qs = User.objects.filter(telegram_id__gt=0)
+        total = base_qs.count()
+        rows = list(
+            base_qs.filter(id__gt=after_id)
+            .order_by("id")
+            .values("id", "telegram_id")[: limit + 1]
+        )
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        next_after_id = rows[-1]["id"] if has_more and rows else None
+
+        return Response(
+            {
+                "total": total,
+                "results": [
+                    {"id": row["id"], "telegram_id": row["telegram_id"]}
+                    for row in rows
+                ],
+                "next_after_id": next_after_id,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class BotPlanListView(APIView):
     authentication_classes = []
     permission_classes = [HasBotToken]
