@@ -1,5 +1,5 @@
 [Unit]
-Description=Linkori daily PostgreSQL backup to Google Drive
+Description=Linkori daily PostgreSQL backup to Yandex Disk
 Documentation=file:/opt/linkori/deploy/backup/README.md
 Wants=network-online.target
 After=network-online.target docker.service

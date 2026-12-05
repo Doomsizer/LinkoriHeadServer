@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Ежедневный бэкап PostgreSQL Linkori в Google Drive через rclone.
-# На Drive хранятся KEEP_COPIES последних дампов, локально — LOCAL_KEEP_COPIES.
+# Ежедневный бэкап PostgreSQL Linkori в Яндекс.Диск через rclone.
+# В облаке хранятся KEEP_COPIES последних дампов, локально — LOCAL_KEEP_COPIES.
 set -Eeuo pipefail
 
 APP_DIR="${APP_DIR:-/opt/linkori}"
 ENV_FILE="${ENV_FILE:-${APP_DIR}/backend/.env}"
 LOCAL_DIR="${LOCAL_DIR:-${APP_DIR}/backups/db}"
-RCLONE_REMOTE="${RCLONE_REMOTE:-gdrive}"
+RCLONE_REMOTE="${RCLONE_REMOTE:-yandex}"
 REMOTE_DIR="${REMOTE_DIR:-linkori-backups/db}"
 KEEP_COPIES="${KEEP_COPIES:-5}"
 LOCAL_KEEP_COPIES="${LOCAL_KEEP_COPIES:-2}"
@@ -124,7 +124,7 @@ rclone copyto "$DUMP_PATH" "${RCLONE_REMOTE}:${REMOTE_DIR}/${DUMP_NAME}" --no-tr
 
 REMOTE_LIST="$(rclone lsf "${RCLONE_REMOTE}:${REMOTE_DIR}" --files-only)"
 if ! grep -Fxq "$DUMP_NAME" <<<"$REMOTE_LIST"; then
-  log "ERROR: файл не найден на Drive после загрузки"
+  log "ERROR: файл не найден в облаке после загрузки"
   exit 1
 fi
 
@@ -138,13 +138,13 @@ done <<<"$REMOTE_LIST"
 if (( ${#remote_files[@]} > KEEP_COPIES )); then
   mapfile -t remote_files < <(printf '%s\n' "${remote_files[@]}" | sort -r)
   for ((i = KEEP_COPIES; i < ${#remote_files[@]}; i++)); do
-    log "Удаляю с Drive ${remote_files[$i]}"
-    rclone deletefile "${RCLONE_REMOTE}:${REMOTE_DIR}/${remote_files[$i]}" --drive-use-trash=false
+    log "Удаляю из облака ${remote_files[$i]}"
+    rclone deletefile "${RCLONE_REMOTE}:${REMOTE_DIR}/${remote_files[$i]}" --yandex-hard-delete
   done
 fi
 
-log "Готово: на Drive ${#remote_files[@]} копий (лимит ${KEEP_COPIES})"
+log "Готово: в облаке ${#remote_files[@]} копий (лимит ${KEEP_COPIES})"
 
 if [[ "$NOTIFY_SUCCESS" == "1" ]]; then
-  notify_admin "✅ Linkori: бэкап БД готов ($(du -h "$DUMP_PATH" | cut -f1)), копий на Drive: ${#remote_files[@]}"
+  notify_admin "✅ Linkori: бэкап БД готов ($(du -h "$DUMP_PATH" | cut -f1)), копий в облаке: ${#remote_files[@]}"
 fi

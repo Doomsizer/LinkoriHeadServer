@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Восстановление PostgreSQL Linkori из дампа (локального или с Google Drive).
+# Восстановление PostgreSQL Linkori из дампа (локального или из Яндекс.Диска).
 set -Eeuo pipefail
 
 APP_DIR="${APP_DIR:-/opt/linkori}"
 ENV_FILE="${ENV_FILE:-${APP_DIR}/backend/.env}"
 LOCAL_DIR="${LOCAL_DIR:-${APP_DIR}/backups/db}"
-RCLONE_REMOTE="${RCLONE_REMOTE:-gdrive}"
+RCLONE_REMOTE="${RCLONE_REMOTE:-yandex}"
 REMOTE_DIR="${REMOTE_DIR:-linkori-backups/db}"
 PG_SERVICE="${PG_SERVICE:-postgres}"
 DUMP_PREFIX="linkori_db"
@@ -33,7 +33,7 @@ usage() {
   cat <<'EOF'
 Использование:
   restore_db.sh <файл.dump>   восстановить из локального файла
-  restore_db.sh --latest      скачать последний дамп с Google Drive и восстановить
+  restore_db.sh --latest      скачать последний дамп из облака и восстановить
   restore_db.sh --yes ...     без интерактивного подтверждения
 
 Скрипт останавливает django, celery_worker, celery_beat и bot, пересоздает
@@ -89,11 +89,11 @@ cd "$APP_DIR"
 
 if ((USE_LATEST)); then
   [[ -z "$DUMP_FILE" ]] || die "нельзя сочетать --latest и имя файла"
-  listing="$(rclone lsf "${RCLONE_REMOTE}:${REMOTE_DIR}" --files-only)" || die "не удалось получить список дампов с Drive"
+  listing="$(rclone lsf "${RCLONE_REMOTE}:${REMOTE_DIR}" --files-only)" || die "не удалось получить список дампов из облака"
   latest="$(printf '%s\n' "$listing" | grep -E "^${DUMP_PREFIX}_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}\.dump$" | sort -r | head -n 1)" || true
-  [[ -n "$latest" ]] || die "на Drive нет дампов в ${REMOTE_DIR}"
+  [[ -n "$latest" ]] || die "в облаке нет дампов в ${REMOTE_DIR}"
   DUMP_FILE="${LOCAL_DIR}/${latest}"
-  log "Скачиваю ${latest} с Drive"
+  log "Скачиваю ${latest} из облака"
   rclone copyto "${RCLONE_REMOTE}:${REMOTE_DIR}/${latest}" "$DUMP_FILE" --no-traverse
 fi
 
