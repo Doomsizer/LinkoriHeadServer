@@ -17,6 +17,7 @@ from probes.models import WorkingPublicConfig
 from nodes.xui_sync import (
     XuiSyncError,
     _sync_single_user_on_open_client,
+    parse_xui_inbound,
     resolve_client_limit_ip,
     sync_user_subscription_on_panel,
 )
@@ -307,6 +308,106 @@ class XuiClientLimitIpTests(TestCase):
         )
 
         self.assertEqual(sync_single.call_args.kwargs["limit_ip"], 13)
+
+
+class NodeDomainConnectHostTests(TestCase):
+    def setUp(self):
+        self.node = VpnNode.objects.create(
+            name="NL-domain",
+            country_code="NL",
+            ip_address="198.51.100.10",
+            domain="nl1.linkori.org",
+            panel_url="https://panel.example:2053",
+            panel_api_token="token",
+        )
+
+    def _reality(self):
+        return {
+            "id": 101,
+            "protocol": "vless",
+            "port": 443,
+            "enable": True,
+            "settings": {"clients": [{"flow": "xtls-rprx-vision"}]},
+            "streamSettings": {
+                "network": "tcp",
+                "security": "reality",
+                "realitySettings": {
+                    "serverNames": ["www.microsoft.com"],
+                    "shortIds": ["0123456789abcdef"],
+                    "settings": {
+                        "publicKey": "public-key",
+                        "fingerprint": "chrome",
+                        "spiderX": "/",
+                    },
+                },
+            },
+        }
+
+    def _hysteria(self):
+        return {
+            "id": 102,
+            "protocol": "hysteria",
+            "port": 8443,
+            "enable": True,
+            "settings": {},
+            "streamSettings": {
+                "security": "tls",
+                "tlsSettings": {
+                    "serverName": "hy.example.com",
+                    "alpn": ["h3"],
+                    "settings": {"fingerprint": "chrome"},
+                },
+            },
+        }
+
+    def _ws(self):
+        return {
+            "id": 103,
+            "protocol": "vless",
+            "port": 8080,
+            "enable": True,
+            "settings": {"clients": []},
+            "streamSettings": {
+                "network": "ws",
+                "security": "tls",
+                "wsSettings": {
+                    "path": "/ws",
+                    "headers": {"Host": "cdn.example.com"},
+                },
+                "tlsSettings": {
+                    "serverName": "cdn.example.com",
+                    "alpn": ["http/1.1"],
+                    "settings": {"fingerprint": "chrome"},
+                },
+            },
+        }
+
+    def test_reality_uses_domain_as_connect_host(self):
+        parsed = parse_xui_inbound(self.node, self._reality())
+        self.assertEqual(parsed["connect_host"], "nl1.linkori.org")
+
+    def test_reality_falls_back_to_ip_without_domain(self):
+        self.node.domain = ""
+        parsed = parse_xui_inbound(self.node, self._reality())
+        self.assertEqual(parsed["connect_host"], "198.51.100.10")
+
+    def test_hysteria_uses_domain_as_connect_host(self):
+        parsed = parse_xui_inbound(self.node, self._hysteria())
+        self.assertEqual(parsed["connect_host"], "nl1.linkori.org")
+
+    def test_hysteria_falls_back_to_ip_without_domain(self):
+        self.node.domain = ""
+        parsed = parse_xui_inbound(self.node, self._hysteria())
+        self.assertEqual(parsed["connect_host"], "198.51.100.10")
+
+    def test_ws_uses_domain_as_connect_host(self):
+        parsed = parse_xui_inbound(self.node, self._ws())
+        self.assertEqual(parsed["connect_host"], "nl1.linkori.org")
+
+    def test_ws_falls_back_to_sni_without_domain(self):
+        self.node.domain = ""
+        parsed = parse_xui_inbound(self.node, self._ws())
+        self.assertEqual(parsed["connect_host"], "cdn.example.com")
 
 
 class ProvisioningLimitIpTests(TestCase):

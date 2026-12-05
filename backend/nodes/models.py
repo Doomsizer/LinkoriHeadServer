@@ -12,6 +12,16 @@ class VpnNode(models.Model):
         verbose_name="Флаг (emoji)",
     )
     ip_address = models.GenericIPAddressField(verbose_name="IP-адрес")
+    domain = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        verbose_name="Домен",
+        help_text=(
+            "Если задан, в подписке и инбаундах вместо IP будет этот домен. "
+            "Указывайте только домен, без https:// и пути."
+        ),
+    )
     panel_url = models.URLField(
         max_length=255,
         verbose_name="URL панели 3x-ui (включая web_base_path)",
@@ -54,6 +64,12 @@ class VpnNode(models.Model):
         super().clean()
         if not self.panel_api_token.strip():
             raise ValidationError("Укажите API-токен панели 3x-ui.")
+        domain = (self.domain or "").strip()
+        if domain and ("://" in domain or "/" in domain or " " in domain):
+            raise ValidationError(
+                {"domain": "Укажите только домен, без схемы, пути и пробелов."}
+            )
+        self.domain = domain
 
     def __str__(self) -> str:
         prefix = f"{self.flag_emoji} " if self.flag_emoji else ""

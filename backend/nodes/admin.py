@@ -32,6 +32,7 @@ class VpnNodeAdmin(admin.ModelAdmin):
         "country_code",
         "flag_emoji",
         "ip_address",
+        "domain",
         "probe_xray_uuid",
         "inbounds_count",
         "is_enabled",
@@ -39,14 +40,31 @@ class VpnNodeAdmin(admin.ModelAdmin):
         "updated_at",
     )
     list_filter = ("is_enabled", "country_code")
-    search_fields = ("name", "country_code", "ip_address", "panel_url", "=probe_xray_uuid")
+    search_fields = (
+        "name",
+        "country_code",
+        "ip_address",
+        "domain",
+        "panel_url",
+        "=probe_xray_uuid",
+    )
     ordering = ("priority", "name")
     inlines = (NodeInboundInline,)
     actions = ("sync_selected_nodes", "provision_active_subs_to_nodes")
     fieldsets = (
         (
             "Основное",
-            {"fields": ("name", "country_code", "flag_emoji", "ip_address", "is_enabled", "priority")},
+            {
+                "fields": (
+                    "name",
+                    "country_code",
+                    "flag_emoji",
+                    "ip_address",
+                    "domain",
+                    "is_enabled",
+                    "priority",
+                )
+            },
         ),
         (
             "Подключение к 3x-ui (API Token)",
@@ -158,7 +176,7 @@ class NodeInboundAdmin(admin.ModelAdmin):
         "is_enabled",
         "node__country_code",
     )
-    search_fields = ("display_name", "connect_host", "node__name", "node__ip_address")
+    search_fields = ("display_name", "connect_host", "node__name", "node__ip_address", "node__domain")
     raw_id_fields = ("node",)
     readonly_fields = ("last_checked_at",)
 

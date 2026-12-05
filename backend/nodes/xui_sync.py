@@ -36,6 +36,12 @@ def _clean_node_label(node_name: str) -> str:
     return cleaned or node_name.strip()
 
 
+def _node_connect_host(node: VpnNode, fallback: str) -> str:
+    """Домен ноды приоритетнее IP: клиент подключается по домену, если он задан."""
+    domain = (node.domain or "").strip()
+    return domain or fallback
+
+
 def _normalize_panel_base_url(panel_url: str) -> str:
     base = panel_url.strip().rstrip("/")
     if base.endswith("/panel"):
@@ -236,7 +242,7 @@ def parse_xui_inbound(node: VpnNode, raw_inbound: dict) -> dict | None:
             "xui_inbound_id": int(xui_id),
             "protocol": NodeInbound.Protocol.VLESS_REALITY,
             "display_name": display_name,
-            "connect_host": str(node.ip_address),
+            "connect_host": _node_connect_host(node, str(node.ip_address)),
             "connect_port": int(ext_port) if ext_port else raw_port,
             "extra_params": extra_params,
             "is_enabled": is_enabled,
@@ -254,7 +260,10 @@ def parse_xui_inbound(node: VpnNode, raw_inbound: dict) -> dict | None:
             ws.get("host") or ws_headers.get("Host") or ws_headers.get("host") or ""
         ).strip()
 
-        connect_host = sni or ws_host or ext_dest or str(node.ip_address)
+        connect_host = _node_connect_host(
+            node,
+            sni or ws_host or ext_dest or str(node.ip_address),
+        )
         path = str(ws.get("path") or "/").strip() or "/"
 
         alpn_raw = tls.get("alpn") or ["http/1.1"]
@@ -305,7 +314,7 @@ def parse_xui_inbound(node: VpnNode, raw_inbound: dict) -> dict | None:
             "xui_inbound_id": int(xui_id),
             "protocol": NodeInbound.Protocol.HYSTERIA2,
             "display_name": display_name,
-            "connect_host": str(node.ip_address),
+            "connect_host": _node_connect_host(node, str(node.ip_address)),
             "connect_port": int(ext_port) if ext_port else raw_port,
             "extra_params": extra_params,
             "is_enabled": is_enabled,

@@ -94,6 +94,11 @@ class PublicServerStatsView(APIView):
             own_endpoint_keys.add(
                 (family, str(inbound.node.ip_address).lower(), int(inbound.connect_port))
             )
+            node_domain = (inbound.node.domain or "").strip().lower()
+            if node_domain:
+                own_endpoint_keys.add(
+                    (family, node_domain, int(inbound.connect_port))
+                )
 
         seen_config_keys: set[str] = set()
         seen_server_keys: set[tuple[str, str, int] | str] = set()

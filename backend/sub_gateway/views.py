@@ -284,6 +284,9 @@ def _get_public_candidates() -> list[dict]:
         fam = _inbound_protocol_family(inb)
         own_endpoint_keys.add((fam, inb.connect_host.lower(), int(inb.connect_port)))
         own_endpoint_keys.add((fam, str(inb.node.ip_address).lower(), int(inb.connect_port)))
+        node_domain = (inb.node.domain or "").strip().lower()
+        if node_domain:
+            own_endpoint_keys.add((fam, node_domain, int(inb.connect_port)))
 
     allowed = get_location_map(MAX_SUBSCRIPTION_LOCATIONS)
     qs = WorkingPublicConfig.objects.filter(is_active=True).order_by("id")
