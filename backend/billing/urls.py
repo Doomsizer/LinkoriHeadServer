@@ -7,6 +7,7 @@ from .views import (
     PublicPlanListView,
     WebCheckoutCreateView,
     WebPaymentStatusView,
+    WebPromoRedeemView,
 )
 
 urlpatterns = [
@@ -17,6 +18,11 @@ urlpatterns = [
         "web/payments/<str:payment_id>/status/",
         WebPaymentStatusView.as_view(),
         name="billing-web-payment-status",
+    ),
+    path(
+        "web/promo/redeem/",
+        WebPromoRedeemView.as_view(),
+        name="billing-web-promo-redeem",
     ),
     path("webhooks/platega/", PlategaWebhookView.as_view(), name="billing-platega-webhook"),
     path("mock-pay/<str:payment_id>/", MockPaymentView.as_view(), name="billing-mock-pay"),

@@ -46,6 +46,14 @@ function formatBonusTime(hours: number): string {
   return `${rem} ч.`;
 }
 
+function pluralDays(days: number): string {
+  const mod10 = days % 10;
+  const mod100 = days % 100;
+  if (mod10 === 1 && mod100 !== 11) return "день";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "дня";
+  return "дней";
+}
+
 export default function CabinetPage() {
   const router = useRouter();
   const [data, setData] = useState<MeResponse | null>(null);
@@ -60,6 +68,11 @@ export default function CabinetPage() {
   const [refMsg, setRefMsg] = useState<string | null>(null);
   const [refErr, setRefErr] = useState<string | null>(null);
   const [refLoading, setRefLoading] = useState(false);
+
+  const [promoInput, setPromoInput] = useState("");
+  const [promoMsg, setPromoMsg] = useState<string | null>(null);
+  const [promoErr, setPromoErr] = useState<string | null>(null);
+  const [promoLoading, setPromoLoading] = useState(false);
 
   const [linkEmail, setLinkEmail] = useState("");
   const [linkOtpSent, setLinkOtpSent] = useState(false);
@@ -202,6 +215,42 @@ export default function CabinetPage() {
       setRefErr("Ошибка соединения с сервером.");
     } finally {
       setRefLoading(false);
+    }
+  }
+
+  async function handleRedeemPromo(e: FormEvent) {
+    e.preventDefault();
+    setPromoLoading(true);
+    setPromoErr(null);
+    setPromoMsg(null);
+    try {
+      const res = await fetch("/api/billing/web/promo/redeem/", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": getCookie("csrftoken"),
+        },
+        body: JSON.stringify({ code: promoInput.trim() }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setPromoErr(d.detail || "Не удалось активировать промокод.");
+        return;
+      }
+      const days = Number(d.days) || 0;
+      const until = d.expires_at
+        ? ` Доступ действует до ${new Date(d.expires_at).toLocaleDateString("ru-RU")}.`
+        : "";
+      setPromoMsg(
+        `Промокод ${d.code} активирован: +${days} ${pluralDays(days)}.${until}`
+      );
+      setPromoInput("");
+      loadProfile();
+    } catch {
+      setPromoErr("Ошибка соединения с сервером.");
+    } finally {
+      setPromoLoading(false);
     }
   }
 
@@ -484,6 +533,42 @@ export default function CabinetPage() {
             >
               Выбрать тариф
             </Link>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-6 rounded-[22px] border border-[#f472b6]/35 bg-[#160e31] p-6">
+        <h2 className="text-lg font-bold text-[#efeaff]">Активировать промокод</h2>
+        <p className="mt-1 text-xs text-[#9e96cc]">
+          Дни из промокода добавятся к действующей подписке или активируют новую.
+        </p>
+
+        <form onSubmit={handleRedeemPromo} className="mt-4 flex flex-wrap gap-2.5">
+          <input
+            type="text"
+            required
+            value={promoInput}
+            onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+            placeholder="Введите промокод"
+            className="min-w-[200px] flex-1 rounded-[14px] border border-[#f472b6]/30 bg-[#0d0720] px-3.5 py-2 font-mono text-sm uppercase text-[#efeaff] placeholder-[#7e75ad] focus:border-[#7ae9eb] focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={promoLoading}
+            className="rounded-[14px] bg-[#f472b6] px-5 py-2 text-xs font-bold text-[#120b28] transition hover:bg-[#f9a8d4] disabled:opacity-60"
+          >
+            {promoLoading ? "Проверка..." : "Активировать"}
+          </button>
+        </form>
+
+        {promoMsg && (
+          <div className="mt-3 rounded-[14px] border border-[#2fbf8a]/40 bg-[#2fbf8a]/15 p-3 text-xs text-[#6ff0bd]">
+            {promoMsg}
+          </div>
+        )}
+        {promoErr && (
+          <div className="mt-3 rounded-[14px] border border-[#ec5f49]/40 bg-[#2d1020] p-3 text-xs text-[#ff9a8a]">
+            {promoErr}
           </div>
         )}
       </div>

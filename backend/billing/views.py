@@ -21,6 +21,8 @@ from .services import (
     BillingError,
     create_platega_or_stub_payment,
     finalize_paid_payment,
+    format_iso_utc,
+    redeem_promo_code,
     serialize_plan,
     serialize_subscription,
     sync_payment_status_with_provider,
@@ -33,6 +35,10 @@ class WebCheckoutCreateSerializer(serializers.Serializer):
     plan_id = serializers.IntegerField(min_value=1)
     payment_method = serializers.ChoiceField(choices=["sbp", "crypto"], default="sbp")
     email = serializers.EmailField(required=False, allow_blank=True, default="")
+
+
+class WebPromoRedeemSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=64, trim_whitespace=True)
 
 
 class PublicPlanListView(APIView):
@@ -128,6 +134,36 @@ class WebPaymentStatusView(APIView):
                 "payment_id": payment.payment_id,
                 "payment_url": payment.payment_url if payment.status == Payment.Status.PENDING else None,
                 "subscription": sub_payload,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class WebPromoRedeemView(APIView):
+    """Активирует промокод из личного кабинета на сайте."""
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = WebPromoRedeemSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            subscription, promo, days = redeem_promo_code(
+                user=request.user,
+                raw_code=serializer.validated_data["code"],
+            )
+        except BillingError as exc:
+            return Response({"detail": str(exc)}, status=exc.status_code)
+
+        return Response(
+            {
+                "status": "ok",
+                "code": promo.code,
+                "days": days,
+                "expires_at": format_iso_utc(subscription.expires_at),
+                "subscription": serialize_subscription(subscription),
             },
             status=status.HTTP_200_OK,
         )

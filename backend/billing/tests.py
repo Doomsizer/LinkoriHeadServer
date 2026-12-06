@@ -115,6 +115,53 @@ class PromoCodeTests(TestCase):
         self.assertEqual(data["days"], 7)
         self.assertEqual(data["subscription"]["status"], "active")
 
+    def test_web_redeem_endpoint_returns_subscription(self):
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            "/api/billing/web/promo/redeem/",
+            data=json.dumps({"code": " welcome "}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["code"], "WELCOME")
+        self.assertEqual(data["days"], 7)
+        self.assertEqual(data["subscription"]["status"], "active")
+        self.assertTrue(data["expires_at"])
+        self.assertTrue(
+            PromoCodeRedemption.objects.filter(
+                promo=self.promo, user=self.user
+            ).exists()
+        )
+
+    def test_web_redeem_endpoint_rejects_unknown_code(self):
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            "/api/billing/web/promo/redeem/",
+            data=json.dumps({"code": "unknown"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Промокод не найден.")
+
+    def test_web_redeem_endpoint_requires_login(self):
+        response = self.client.post(
+            "/api/billing/web/promo/redeem/",
+            data=json.dumps({"code": "welcome"}),
+            content_type="application/json",
+        )
+
+        self.assertIn(response.status_code, (401, 403))
+        self.assertFalse(
+            PromoCodeRedemption.objects.filter(
+                promo=self.promo, user=self.user
+            ).exists()
+        )
+
 
 class BotUserListTests(TestCase):
     def setUp(self):
