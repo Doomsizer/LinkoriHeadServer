@@ -251,6 +251,19 @@ def _nudge_text(subscription: Subscription, kind: str) -> str:
     return ""
 
 
+def _promo_activation_text(subscription: Subscription) -> str:
+    expires = subscription.expires_at.strftime("%d.%m.%Y")
+    return (
+        "🎁 <b>Промокод активирован</b>\n\n"
+        f"Доступ до <b>{expires}</b>.\n\n"
+        "Что входит: 15 локаций, 50+ серверов, "
+        "до 10 устройств, безлимитный трафик.\n\n"
+        "Дальше — <b>150 ₽/мес</b> или <b>1 200 ₽/год</b>, "
+        "это <b>100 ₽/мес</b>.\n"
+        "Продлить можно в любой момент."
+    )
+
+
 def _send_nudge(chat_id: int, text: str, token: str) -> bool:
     payload = {
         "chat_id": chat_id,
@@ -293,6 +306,36 @@ def _send_nudge(chat_id: int, text: str, token: str) -> bool:
     except httpx.HTTPError as exc:
         logger.warning("Нудж для %s не отправлен: %s", chat_id, exc)
         return False
+
+
+@shared_task(ignore_result=True)
+def send_promo_activation_nudge(subscription_id: str):
+    token = (getattr(settings, "TELEGRAM_BOT_TOKEN", "") or "").strip()
+    if not token:
+        logger.warning("TELEGRAM_BOT_TOKEN не задан, нудж активации не отправлен")
+        return False
+
+    subscription = (
+        Subscription.objects.select_related("user")
+        .filter(id=subscription_id)
+        .first()
+    )
+    if subscription is None or not subscription.user.telegram_id:
+        return False
+
+    cache_key = (
+        f"{NUDGE_CACHE_PREFIX}promo_activation:{subscription.id}:"
+        f"{subscription.expires_at:%Y%m%d%H%M}"
+    )
+    if not cache.add(cache_key, 1, timeout=NUDGE_CACHE_TTL):
+        return False
+
+    text = _promo_activation_text(subscription)
+    if _send_nudge(subscription.user.telegram_id, text, token):
+        return True
+
+    cache.delete(cache_key)
+    return False
 
 
 @shared_task(ignore_result=True)

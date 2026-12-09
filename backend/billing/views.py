@@ -1,6 +1,7 @@
 import logging
 
 from django.conf import settings
+from django.db import transaction
 from django.http import HttpResponse
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -27,8 +28,18 @@ from .services import (
     serialize_subscription,
     sync_payment_status_with_provider,
 )
+from .tasks import send_promo_activation_nudge
 
 logger = logging.getLogger(__name__)
+
+
+def _queue_promo_activation_nudge(subscription_id: str) -> None:
+    try:
+        send_promo_activation_nudge.delay(subscription_id)
+    except Exception as exc:
+        logger.warning(
+            "Не удалось поставить нудж активации промокода в очередь: %s", exc
+        )
 
 
 class WebCheckoutCreateSerializer(serializers.Serializer):
@@ -156,6 +167,10 @@ class WebPromoRedeemView(APIView):
             )
         except BillingError as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
+
+        transaction.on_commit(
+            lambda: _queue_promo_activation_nudge(str(subscription.id))
+        )
 
         return Response(
             {

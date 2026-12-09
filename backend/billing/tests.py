@@ -15,7 +15,12 @@ from billing.models import (
     Subscription,
 )
 from billing.services import BillingError, apply_referral_reward, redeem_promo_code
-from billing.tasks import _nudge_kind, _nudge_text, send_subscription_nudges
+from billing.tasks import (
+    _nudge_kind,
+    _nudge_text,
+    send_promo_activation_nudge,
+    send_subscription_nudges,
+)
 
 
 class ReferralRewardTests(TestCase):
@@ -255,6 +260,18 @@ class NudgeKindTests(TestCase):
 
             self.assertEqual(send_subscription_nudges(), 1)
             self.assertEqual(send_subscription_nudges(), 0)
+
+        self.assertEqual(post.call_count, 1)
+
+    @override_settings(TELEGRAM_BOT_TOKEN="test-token")
+    def test_promo_activation_nudge_sends(self):
+        subscription = self._subscription(self.trial_plan, 2)
+        cache.clear()
+
+        with patch("billing.tasks.httpx.post") as post:
+            post.return_value.raise_for_status.return_value = None
+
+            self.assertTrue(send_promo_activation_nudge(str(subscription.id)))
 
         self.assertEqual(post.call_count, 1)
 
