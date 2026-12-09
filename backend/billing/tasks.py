@@ -1,4 +1,5 @@
 import logging
+import time
 from datetime import timedelta
 
 import httpx
@@ -21,6 +22,7 @@ NUDGE_CACHE_PREFIX = "billing:nudge:"
 NUDGE_CACHE_TTL = 60 * 60 * 24 * 60
 NUDGE_START_HOUR = 8
 NUDGE_END_HOUR = 20
+NUDGE_SEND_PAUSE = 0.05
 
 
 @shared_task(ignore_result=True)
@@ -343,5 +345,7 @@ def send_subscription_nudges():
             sent += 1
         else:
             cache.delete(cache_key)
+
+        time.sleep(NUDGE_SEND_PAUSE)
 
     return sent
