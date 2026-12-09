@@ -237,15 +237,27 @@ def redeem_promo_code(
 
         latest_sub = (
             Subscription.objects.select_related("plan")
-            .filter(user=user)
+            .filter(
+                user=user,
+                status=Subscription.Status.ACTIVE,
+                expires_at__gt=timezone.now(),
+            )
             .order_by("-expires_at")
             .first()
         )
 
         if latest_sub is not None:
             plan = latest_sub.plan
-        else:
+        elif promo.plan is not None:
             plan = promo.plan
+        else:
+            latest_sub = (
+                Subscription.objects.select_related("plan")
+                .filter(user=user)
+                .order_by("-expires_at")
+                .first()
+            )
+            plan = latest_sub.plan if latest_sub is not None else None
             if plan is None:
                 plan = (
                     Plan.objects.filter(is_active=True, is_trial=False)

@@ -1,8 +1,10 @@
 import logging
 from datetime import timedelta
 
+import httpx
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.utils import timezone
 
 from nodes.xui_sync import (
@@ -14,6 +16,11 @@ from nodes.xui_sync import (
 from .models import Payment, Subscription
 
 logger = logging.getLogger(__name__)
+
+NUDGE_CACHE_PREFIX = "billing:nudge:"
+NUDGE_CACHE_TTL = 60 * 60 * 24 * 60
+NUDGE_START_HOUR = 8
+NUDGE_END_HOUR = 20
 
 
 @shared_task(ignore_result=True)
@@ -170,3 +177,171 @@ def expire_stale_pending_payments():
             sync_payment_status_with_provider(payment)
         except Exception as exc:
             logger.warning("Не удалось закрыть истекший платеж %s: %s", payment.payment_id, exc)
+
+
+def _nudge_kind(subscription: Subscription, now) -> str | None:
+    days_left = (subscription.expires_at.date() - now.date()).days
+
+    if subscription.plan.is_trial:
+        if days_left == 2:
+            return "trial_2d"
+        if days_left == 0:
+            return "trial_last"
+        if days_left == -1:
+            return "trial_after1"
+        if -7 <= days_left <= -3:
+            return "trial_winback"
+        return None
+
+    if days_left == 3:
+        return "regular_3d"
+    if days_left == 0:
+        return "regular_last"
+    if days_left == -1:
+        return "regular_after1"
+    return None
+
+
+def _nudge_text(subscription: Subscription, kind: str) -> str:
+    expires = subscription.expires_at.strftime("%d.%m.%Y")
+
+    if kind == "trial_2d":
+        return (
+            "⏳ <b>Осталось 2 дня бесплатного доступа</b>\n\n"
+            f"Доступ до <b>{expires}</b>. Чтобы не потерять его, "
+            "продлите на месяц — <b>150 ₽</b>, или на год — <b>1 200 ₽</b>."
+        )
+    if kind == "trial_last":
+        return (
+            "⚠️ <b>Сегодня последний день бесплатного доступа</b>\n\n"
+            "Завтра доступ закончится. "
+            "Продлите на месяц — <b>150 ₽</b>, на год — <b>1 200 ₽</b>."
+        )
+    if kind == "trial_after1":
+        return (
+            "🔒 <b>Доступ закончился</b>\n\n"
+            "Ссылка и настройки сохранились. "
+            "Продлите на месяц — <b>150 ₽</b>, на год — <b>1 200 ₽</b>."
+        )
+    if kind == "trial_winback":
+        return (
+            "💬 <b>Почему не продлили?</b>\n\n"
+            "Одним словом: дорого, не подошла скорость, "
+            "не разобрались с настройкой или просто не пользуетесь?\n\n"
+            "Если хотите вернуться — продлите доступ."
+        )
+    if kind == "regular_3d":
+        return (
+            "⏳ <b>Подписка заканчивается через 3 дня</b>\n\n"
+            f"Доступ до <b>{expires}</b>. "
+            "Продлите, чтобы сохранить доступ и настройки."
+        )
+    if kind == "regular_last":
+        return (
+            "⚠️ <b>Сегодня последний день подписки</b>\n\n"
+            "Завтра доступ закончится. Продлите, чтобы сохранить доступ."
+        )
+    if kind == "regular_after1":
+        return (
+            "🔒 <b>Доступ закончился</b>\n\n"
+            "Ссылка и настройки сохранились. Продлить можно в любой момент."
+        )
+    return ""
+
+
+def _send_nudge(chat_id: int, text: str, token: str) -> bool:
+    payload = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+        "reply_markup": {
+            "inline_keyboard": [
+                [
+                    {
+                        "text": "💎 Продлить",
+                        "callback_data": "menu:plans",
+                    }
+                ]
+            ]
+        },
+    }
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+
+    try:
+        response = httpx.post(url, json=payload, timeout=10)
+        response.raise_for_status()
+        return True
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        if status_code in (400, 403):
+            logger.info(
+                "Нудж для %s не отправлен, Telegram ответил %s: %s",
+                chat_id,
+                status_code,
+                exc.response.text[:200],
+            )
+            return True
+        logger.warning(
+            "Нудж для %s не отправлен, Telegram ответил %s",
+            chat_id,
+            status_code,
+        )
+        return False
+    except httpx.HTTPError as exc:
+        logger.warning("Нудж для %s не отправлен: %s", chat_id, exc)
+        return False
+
+
+@shared_task(ignore_result=True)
+def send_subscription_nudges():
+    token = (getattr(settings, "TELEGRAM_BOT_TOKEN", "") or "").strip()
+    if not token:
+        logger.warning("TELEGRAM_BOT_TOKEN не задан, нуджи не отправляются")
+        return 0
+
+    now = timezone.now()
+    if not (NUDGE_START_HOUR <= now.hour <= NUDGE_END_HOUR):
+        return 0
+
+    subscriptions = (
+        Subscription.objects.select_related("user", "plan")
+        .filter(
+            expires_at__gte=now - timedelta(days=8),
+            expires_at__lte=now + timedelta(days=4),
+            status__in=[Subscription.Status.ACTIVE, Subscription.Status.EXPIRED],
+            user__telegram_id__gt=0,
+        )
+        .order_by("user_id", "-expires_at")
+    )
+
+    seen_users: set[int] = set()
+    sent = 0
+
+    for subscription in subscriptions:
+        if subscription.user_id in seen_users:
+            continue
+        seen_users.add(subscription.user_id)
+
+        kind = _nudge_kind(subscription, now)
+        if kind is None:
+            continue
+
+        cache_key = (
+            f"{NUDGE_CACHE_PREFIX}{subscription.id}:{kind}:"
+            f"{subscription.expires_at:%Y%m%d%H%M}"
+        )
+        if not cache.add(cache_key, 1, timeout=NUDGE_CACHE_TTL):
+            continue
+
+        text = _nudge_text(subscription, kind)
+        if not text:
+            cache.delete(cache_key)
+            continue
+
+        if _send_nudge(subscription.user.telegram_id, text, token):
+            sent += 1
+        else:
+            cache.delete(cache_key)
+
+    return sent

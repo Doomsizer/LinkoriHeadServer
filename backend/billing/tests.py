@@ -1,6 +1,8 @@
 import json
 from datetime import timedelta
+from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -13,6 +15,7 @@ from billing.models import (
     Subscription,
 )
 from billing.services import BillingError, apply_referral_reward, redeem_promo_code
+from billing.tasks import _nudge_kind, _nudge_text, send_subscription_nudges
 
 
 class ReferralRewardTests(TestCase):
@@ -161,6 +164,99 @@ class PromoCodeTests(TestCase):
                 promo=self.promo, user=self.user
             ).exists()
         )
+
+
+class NudgeKindTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="nudge_user", telegram_id=9401)
+        self.now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        self.trial_plan = Plan.objects.create(
+            code="trial_3",
+            name="Пробный 3 дня",
+            duration_days=3,
+            price_kopeks=1000,
+            max_devices=1,
+            is_trial=True,
+        )
+        self.paid_plan = Plan.objects.create(
+            code="month_30",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=15000,
+            max_devices=5,
+        )
+
+    def _subscription(self, plan, days):
+        return Subscription.objects.create(
+            user=self.user,
+            plan=plan,
+            expires_at=self.now + timedelta(days=days),
+        )
+
+    def test_trial_nudges(self):
+        self.assertEqual(
+            _nudge_kind(self._subscription(self.trial_plan, 2), self.now),
+            "trial_2d",
+        )
+        self.assertEqual(
+            _nudge_kind(self._subscription(self.trial_plan, 0), self.now),
+            "trial_last",
+        )
+        self.assertEqual(
+            _nudge_kind(self._subscription(self.trial_plan, -1), self.now),
+            "trial_after1",
+        )
+        self.assertEqual(
+            _nudge_kind(self._subscription(self.trial_plan, -3), self.now),
+            "trial_winback",
+        )
+
+    def test_regular_nudges(self):
+        self.assertEqual(
+            _nudge_kind(self._subscription(self.paid_plan, 3), self.now),
+            "regular_3d",
+        )
+        self.assertEqual(
+            _nudge_kind(self._subscription(self.paid_plan, 0), self.now),
+            "regular_last",
+        )
+        self.assertEqual(
+            _nudge_kind(self._subscription(self.paid_plan, -1), self.now),
+            "regular_after1",
+        )
+        self.assertIsNone(
+            _nudge_kind(self._subscription(self.paid_plan, 10), self.now)
+        )
+
+    def test_regular_text_has_no_promo_or_prices(self):
+        subscription = self._subscription(self.paid_plan, 3)
+        text = _nudge_text(subscription, "regular_3d")
+
+        self.assertNotIn("промо", text.lower())
+        self.assertNotIn("150", text)
+        self.assertNotIn("1 200", text)
+
+    def test_trial_text_has_prices(self):
+        subscription = self._subscription(self.trial_plan, 2)
+        text = _nudge_text(subscription, "trial_2d")
+
+        self.assertIn("150 ₽", text)
+        self.assertIn("1 200 ₽", text)
+
+    @override_settings(TELEGRAM_BOT_TOKEN="test-token")
+    def test_nudge_task_sends_once(self):
+        self._subscription(self.trial_plan, 2)
+        cache.clear()
+
+        with patch("billing.tasks.timezone.now", return_value=self.now), patch(
+            "billing.tasks.httpx.post"
+        ) as post:
+            post.return_value.raise_for_status.return_value = None
+
+            self.assertEqual(send_subscription_nudges(), 1)
+            self.assertEqual(send_subscription_nudges(), 0)
+
+        self.assertEqual(post.call_count, 1)
 
 
 class BotUserListTests(TestCase):

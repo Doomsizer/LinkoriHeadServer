@@ -169,6 +169,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "billing.tasks.expire_stale_pending_payments",
         "schedule": 120.0,
     },
+    "billing-send-subscription-nudges": {
+        "task": "billing.tasks.send_subscription_nudges",
+        "schedule": 3600.0,
+    },
 }
 
 # Шлюз подписок (автообновление строго 1 час)
@@ -191,7 +195,7 @@ PROBE_ALERT_COOLDOWN_SECONDS = int(os.getenv("PROBE_ALERT_COOLDOWN_SECONDS", "36
 BOT_API_TOKEN = os.getenv("BOT_API_TOKEN", "")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "linkoribot").lstrip("@")
 TELEGRAM_AUTH_TTL_SECONDS = int(os.getenv("TELEGRAM_AUTH_TTL_SECONDS", "300"))
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "") or os.getenv("BOT_TOKEN", "")
 ADMIN_TELEGRAM_ID = os.getenv("ADMIN_TELEGRAM_ID", "")
 
 # Почта (HTTPS API Resend по умолчанию, либо обычный SMTP)
