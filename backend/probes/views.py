@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from nodes.models import NodeInbound
+from billing.adfree import ensure_node_in_adfree
 from sub_gateway.uri_builder import build_inbound_uri
 
 from .models import ProbeSnapshot, WorkingPublicConfig, hash_uri
@@ -149,6 +150,7 @@ class ProbeNodesListView(APIView):
         skipped = []
 
         for inbound in queryset:
+            ensure_node_in_adfree(inbound.node)
             extra = inbound.extra_params or {}
             node_uuid = str(inbound.node.probe_xray_uuid or "").strip()
             xray_uuid = str(

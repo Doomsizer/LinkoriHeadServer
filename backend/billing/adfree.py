@@ -1,15 +1,24 @@
+import re
+
 from django.core.cache import cache
 
 ADFREE_NAME_PREFIX = "AD"
 ADFREE_NAME_SUFFIX = "YT"
+ADFREE_PREFIX_RE = re.compile(
+    rf"^{re.escape(ADFREE_NAME_PREFIX)}(?:\b|[-_ ./]|\d)",
+    re.IGNORECASE,
+)
 CACHE_KEY = "linkori:adfree_node_ids:v1"
 
 
 def name_is_adfree(name: str) -> bool:
-    normalized = (name or "").strip().upper()
-    return normalized.startswith(ADFREE_NAME_PREFIX) or normalized.endswith(
-        ADFREE_NAME_SUFFIX
-    )
+    normalized = (name or "").strip()
+    if not normalized:
+        return False
+    if normalized.upper().endswith(ADFREE_NAME_SUFFIX):
+        return True
+    cleaned = re.sub(r"^[^A-Za-z0-9]+", "", normalized)
+    return bool(ADFREE_PREFIX_RE.match(cleaned))
 
 
 def clear_adfree_cache() -> None:
@@ -17,6 +26,22 @@ def clear_adfree_cache() -> None:
         cache.delete(CACHE_KEY)
     except Exception:
         pass
+
+
+def ensure_node_in_adfree(node) -> bool:
+    """Добавляет ноду в профиль без рекламы, если имя подходит."""
+    if not name_is_adfree(node.name):
+        return False
+    try:
+        from .models import AdFreeServer
+
+        _, was_created = AdFreeServer.objects.get_or_create(
+            node=node,
+            defaults={"is_included": True},
+        )
+        return was_created
+    except Exception:
+        return False
 
 
 def ensure_adfree_server_table() -> bool:

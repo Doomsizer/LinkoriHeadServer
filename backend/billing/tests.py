@@ -315,7 +315,10 @@ class AdFreeNameTests(TestCase):
     def test_name_matches_ad_prefix_and_yt_suffix(self):
         self.assertTrue(name_is_adfree("AD NL"))
         self.assertTrue(name_is_adfree("ad-1"))
+        self.assertTrue(name_is_adfree("AD1 NL"))
+        self.assertTrue(name_is_adfree("🇦🇩 AD NL"))
         self.assertTrue(name_is_adfree("NL YT"))
+        self.assertFalse(name_is_adfree("ADMIN"))
         self.assertFalse(name_is_adfree("NL"))
 
     def test_seed_adds_ad_node_when_other_adfree_exists(self):
