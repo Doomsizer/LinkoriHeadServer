@@ -1,4 +1,7 @@
+import base64
+import json
 import re
+from urllib.parse import unquote, urlparse
 
 from django.core.cache import cache
 
@@ -19,6 +22,28 @@ def name_is_adfree(name: str) -> bool:
         return True
     cleaned = re.sub(r"^[^A-Za-z0-9]+", "", normalized)
     return bool(ADFREE_PREFIX_RE.match(cleaned))
+
+
+def uri_display_name(uri: str) -> str:
+    """Возвращает имя конфига из fragment или vmess-заголовка."""
+    try:
+        parsed = urlparse(uri or "")
+        fragment = unquote(parsed.fragment or "").strip()
+        if fragment:
+            return fragment
+
+        if (uri or "").startswith("vmess://"):
+            payload = uri[len("vmess://") :].split("#", 1)[0]
+            payload += "=" * (-len(payload) % 4)
+            data = json.loads(base64.b64decode(payload).decode("utf-8"))
+            return str(data.get("ps") or "").strip()
+    except Exception:
+        return ""
+    return ""
+
+
+def public_uri_is_adfree(uri: str, source_name: str = "") -> bool:
+    return name_is_adfree(uri_display_name(uri)) or name_is_adfree(source_name)
 
 
 def clear_adfree_cache() -> None:

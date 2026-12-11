@@ -13,6 +13,8 @@ from billing.adfree import clear_adfree_cache
 from billing.models import AdFreeServer, Plan, Subscription
 from nodes.models import NodeInbound, VpnNode
 from probes.models import WorkingPublicConfig
+from probes.serializers import ProbeReportSerializer
+from sub_gateway.views import _select_adfree_public_uris
 
 from .uri_builder import (
     BURST_PING_INTERVAL,
@@ -22,7 +24,11 @@ from .uri_builder import (
     LEAST_LOAD_TOLERANCE,
     MAX_OUTBOUNDS_PER_CONFIG,
     MAX_XRAY_CONFIGS,
+    ADFREE_PROFILE_NAME,
     _uri_to_xray_outbound,
+    build_clash_yaml_payload,
+    build_subscription_payload,
+    build_xray_country_grouped_payload,
 )
 
 
@@ -770,6 +776,78 @@ class ClashAndDeeplinkTests(TestCase):
         self.assertIn("/open/prizrakbox", body)
         self.assertNotIn("Hiddify", body)
         self.assertNotIn("/open/hiddify", body)
+
+
+class AdFreePublicConfigTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="adfree_public", telegram_id=9701)
+        self.plan = Plan.objects.create(
+            code="adfree_public_plan",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=15000,
+            max_devices=5,
+        )
+        self.subscription = Subscription.objects.create(
+            user=self.user,
+            plan=self.plan,
+            max_devices=5,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        self.uri = (
+            "hysteria2://11111111-1111-1111-1111-111111111111@example.com:443"
+            "?sni=example.com&insecure=1#AD%20Poland"
+        )
+
+    def test_adfree_public_config_is_added_to_xray_profile(self):
+        payload = build_xray_country_grouped_payload(
+            self.subscription,
+            [],
+            [],
+            adfree_public_uris=[self.uri],
+        )
+        configs = json.loads(payload)
+        adfree = next(item for item in configs if item["remarks"] == ADFREE_PROFILE_NAME)
+
+        self.assertIn("example.com", json.dumps(adfree))
+        self.assertNotIn("allowInsecure", json.dumps(adfree))
+
+    def test_adfree_public_config_is_added_to_clash_group(self):
+        body = build_clash_yaml_payload(
+            self.subscription,
+            [],
+            adfree_public_uris=[self.uri],
+        )
+
+        self.assertIn("AD Poland", body)
+        self.assertIn("Без рекламы", body)
+
+    def test_adfree_public_config_is_added_to_base64(self):
+        payload = build_subscription_payload(
+            self.subscription,
+            [],
+            adfree_public_uris=[self.uri],
+        )
+        decoded = unquote(base64.b64decode(payload).decode("utf-8"))
+
+        self.assertIn("AD Poland", decoded)
+
+    def test_api_keeps_ad_name_and_selects_public_config(self):
+        WorkingPublicConfig.objects.create(
+            source="test",
+            uri=self.uri,
+            protocol="hysteria2",
+            country_code="PL",
+            is_active=True,
+        )
+        serializer = ProbeReportSerializer(
+            data={"configs": [{"uri": self.uri, "source": "test"}]}
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        normalized = serializer.validated_data["normalized_configs"]
+        self.assertEqual(normalized[0]["uri"], self.uri)
+        self.assertIn(self.uri, _select_adfree_public_uris(limit=5))
 
 
 class XrayTlsConfigTests(SimpleTestCase):

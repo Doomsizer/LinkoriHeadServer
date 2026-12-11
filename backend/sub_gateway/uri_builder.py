@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
-from billing.adfree import get_adfree_node_ids
+from billing.adfree import get_adfree_node_ids, uri_display_name
 from billing.models import Subscription
 from billing.subscription_locations import (
     MAX_SUBSCRIPTION_LOCATIONS,
@@ -425,9 +425,11 @@ def build_subscription_payload(
     device_os: str = "",
     user_agent: str = "",
     extra_uris: Iterable[str] = (),
+    adfree_public_uris: Iterable[str] = (),
 ) -> str:
     inbound_list = list(inbounds)
     public_uris = [u.strip() for u in extra_uris if u and u.strip()]
+    adfree_uris = [u.strip() for u in adfree_public_uris if u and u.strip()]
     uris: list[str] = []
 
     best_inbound, _ = select_best_inbound(inbound_list)
@@ -484,6 +486,7 @@ def build_subscription_payload(
             )
         )
 
+    uris.extend(adfree_uris)
     uris.extend(public_uris)
 
     raw_text = "\n".join(uris)
@@ -838,6 +841,7 @@ def build_xray_country_grouped_payload(
     subscription: Subscription,
     inbounds: Iterable[NodeInbound],
     public_items: Iterable[dict],
+    adfree_public_uris: Iterable[str] = (),
 ) -> str:
     """
     Собирает массив Xray JSON для Happ / INCY:
@@ -846,6 +850,7 @@ def build_xray_country_grouped_payload(
     2) Страны по порядку приоритета (NL -> DE -> SE -> FI -> LV -> остальные -> Прочие),
        внутри каждой страны то же правило: сначала лучший наш сервер, публичные — резерв.
     """
+    adfree_uris = [u.strip() for u in adfree_public_uris if u and u.strip()]
     allowed = get_allowed_country_codes(MAX_SUBSCRIPTION_LOCATIONS)
     inbound_list = [
         inbound
@@ -888,9 +893,6 @@ def build_xray_country_grouped_payload(
             continue
         cur_list.append(out)
         pub_outbounds_by_country.setdefault(cc, []).append(out)
-
-    if not country_groups:
-        return "[]"
 
     configs: list[dict] = []
 
@@ -941,6 +943,14 @@ def build_xray_country_grouped_payload(
         )
         if outbound is not None:
             adfree_outbounds.append(outbound)
+
+    for idx, uri in enumerate(adfree_uris):
+        if len(adfree_outbounds) >= MAX_AUTO_OUTBOUNDS:
+            break
+        outbound = _uri_to_xray_outbound(uri, tag=f"pub-ad-{idx}")
+        if outbound is not None:
+            adfree_outbounds.append(outbound)
+
     if adfree_outbounds:
         configs.append(
             _make_xray_group_config(
@@ -1279,6 +1289,7 @@ def build_clash_yaml_payload(
     inbounds: Iterable[NodeInbound],
     extra_uris: Iterable[str] = (),
     local_direct: bool = True,
+    adfree_public_uris: Iterable[str] = (),
 ) -> str:
     """
     Один Clash/Mihomo YAML с proxy-groups url-test + fallback вместо burstObservatory.
@@ -1300,6 +1311,7 @@ def build_clash_yaml_payload(
         _load_adfree_inbounds(),
         key=lambda inb: _inbound_preference_key(inb),
     )
+    adfree_public = [u.strip() for u in adfree_public_uris if u and u.strip()]
     adfree_ids = {inbound.node_id for inbound in adfree_inbounds}
     proxies: list[dict] = []
     used_names: set[str] = set()
@@ -1339,6 +1351,14 @@ def build_clash_yaml_payload(
         if len(proxies) >= MAX_CLASH_PROXIES:
             break
         name = add_proxy(_inbound_to_clash_proxy(subscription, inbound, _build_label(inbound)))
+        if name:
+            adfree_names.append(name)
+
+    for index, uri in enumerate(adfree_public, start=1):
+        if len(proxies) >= MAX_CLASH_PROXIES:
+            break
+        name = uri_display_name(uri) or f"AD Public {index}"
+        name = add_proxy(_uri_to_clash_proxy(uri, name))
         if name:
             adfree_names.append(name)
 

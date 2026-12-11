@@ -13,6 +13,7 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views import View
 
+from billing.adfree import public_uri_is_adfree
 from billing.models import Subscription, SubscriptionDevice
 from billing.subscription_locations import (
     MAX_SUBSCRIPTION_LOCATIONS,
@@ -29,6 +30,7 @@ from probes.country_utils import (
 from probes.models import WorkingPublicConfig
 
 from .uri_builder import (
+    MAX_AUTO_OUTBOUNDS,
     MAX_CLASH_PROXIES,
     build_clash_yaml_payload,
     build_inbound_uri,
@@ -293,6 +295,9 @@ def _get_public_candidates() -> list[dict]:
 
     candidates_by_hash: dict[str, dict] = {}
     for cfg in qs:
+        if public_uri_is_adfree(cfg.uri, cfg.origin_source):
+            continue
+
         parsed = urlparse(cfg.uri)
         if parsed.hostname and parsed.port:
             ep = (_uri_protocol_family(cfg.uri), parsed.hostname.lower(), int(parsed.port))
@@ -322,6 +327,27 @@ def _get_public_candidates() -> list[dict]:
             }
 
     return list(candidates_by_hash.values())
+
+
+def _select_adfree_public_uris(limit: int = MAX_AUTO_OUTBOUNDS) -> list[str]:
+    if limit <= 0:
+        return []
+
+    result: list[str] = []
+    seen: set[str] = set()
+    for cfg in (
+        WorkingPublicConfig.objects.filter(is_active=True)
+        .order_by("latency_ms", "id")
+    ):
+        if not public_uri_is_adfree(cfg.uri, cfg.origin_source):
+            continue
+        if cfg.uri in seen:
+            continue
+        seen.add(cfg.uri)
+        result.append(cfg.uri)
+        if len(result) >= limit:
+            break
+    return result
 
 
 def _select_grouped_public_items_for_xray() -> list[dict]:
@@ -580,12 +606,14 @@ class SubscriptionGatewayView(View):
         #    PrizrakBox и mihomo-совместимые — YAML с url-test/fallback и RU-direct,
         #    остальные — компактный base64 со ссылками.
         inbounds = _select_live_inbounds()
+        adfree_public_uris = _select_adfree_public_uris()
         if is_xray_json_client(request, user_agent):
             grouped_public = _select_grouped_public_items_for_xray()
             payload = build_xray_country_grouped_payload(
                 subscription=subscription,
                 inbounds=inbounds,
                 public_items=grouped_public,
+                adfree_public_uris=adfree_public_uris,
             )
             content_type = "application/json; charset=utf-8"
         elif is_clash_yaml_client(request, user_agent):
@@ -595,6 +623,7 @@ class SubscriptionGatewayView(View):
                 subscription=subscription,
                 inbounds=inbounds,
                 extra_uris=public_uris,
+                adfree_public_uris=adfree_public_uris,
             )
             content_type = "application/yaml; charset=utf-8"
         else:
@@ -608,6 +637,7 @@ class SubscriptionGatewayView(View):
                 device_os=device_os,
                 user_agent=user_agent,
                 extra_uris=public_uris,
+                adfree_public_uris=adfree_public_uris,
             )
             content_type = "text/plain; charset=utf-8"
 
