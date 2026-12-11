@@ -7,7 +7,9 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import User
+from billing.adfree import name_is_adfree, seed_default_adfree_servers
 from billing.models import (
+    AdFreeServer,
     Payment,
     Plan,
     PromoCode,
@@ -21,6 +23,7 @@ from billing.tasks import (
     send_promo_activation_nudge,
     send_subscription_nudges,
 )
+from nodes.models import VpnNode
 
 
 class ReferralRewardTests(TestCase):
@@ -306,3 +309,38 @@ class BotUserListTests(TestCase):
         self.assertEqual(len(data["results"]), 1)
         self.assertEqual(data["results"][0]["telegram_id"], self.second.telegram_id)
         self.assertIsNone(data["next_after_id"])
+
+
+class AdFreeNameTests(TestCase):
+    def test_name_matches_ad_prefix_and_yt_suffix(self):
+        self.assertTrue(name_is_adfree("AD NL"))
+        self.assertTrue(name_is_adfree("ad-1"))
+        self.assertTrue(name_is_adfree("NL YT"))
+        self.assertFalse(name_is_adfree("NL"))
+
+    def test_seed_adds_ad_node_when_other_adfree_exists(self):
+        yt_node = VpnNode.objects.create(
+            name="NL YT",
+            country_code="NL",
+            ip_address="198.51.100.101",
+            panel_url="https://198.51.100.101:2053",
+            panel_api_token="token",
+            is_enabled=False,
+        )
+        ad_node = VpnNode.objects.create(
+            name="AD DE",
+            country_code="DE",
+            ip_address="198.51.100.102",
+            panel_url="https://198.51.100.102:2053",
+            panel_api_token="token",
+            is_enabled=False,
+        )
+        AdFreeServer.objects.filter(node=ad_node).delete()
+
+        self.assertTrue(AdFreeServer.objects.filter(node=yt_node).exists())
+
+        created, existing = seed_default_adfree_servers()
+
+        self.assertGreaterEqual(created, 1)
+        self.assertGreaterEqual(existing, 1)
+        self.assertTrue(AdFreeServer.objects.filter(node=ad_node).exists())

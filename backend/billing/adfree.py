@@ -1,11 +1,15 @@
 from django.core.cache import cache
 
+ADFREE_NAME_PREFIX = "AD"
 ADFREE_NAME_SUFFIX = "YT"
 CACHE_KEY = "linkori:adfree_node_ids:v1"
 
 
 def name_is_adfree(name: str) -> bool:
-    return (name or "").strip().upper().endswith(ADFREE_NAME_SUFFIX)
+    normalized = (name or "").strip().upper()
+    return normalized.startswith(ADFREE_NAME_PREFIX) or normalized.endswith(
+        ADFREE_NAME_SUFFIX
+    )
 
 
 def clear_adfree_cache() -> None:
@@ -45,7 +49,7 @@ def get_adfree_node_ids() -> set[int]:
         if rows:
             node_ids = {node_id for node_id, is_included in rows if is_included}
         else:
-            # Пустая таблица — стартовое поведение: все ноды с именем на YT.
+            # Пустая таблица — стартовое поведение: ноды с именем на AD или YT.
             node_ids = {
                 node.id
                 for node in VpnNode.objects.all().only("id", "name")
@@ -65,20 +69,15 @@ def get_adfree_node_ids() -> set[int]:
     return node_ids
 
 
-def seed_default_adfree_servers(force: bool = False) -> tuple[int, int]:
+def seed_default_adfree_servers() -> tuple[int, int]:
     """
-    Заполняет профиль без рекламы нодами, имя которых заканчивается на YT.
+    Добавляет в профиль без рекламы ноды с именем на AD или YT.
 
-    force=False при старте: если записи уже есть, ничего не трогаем, чтобы
-    не вернуть удаленный вручную сервер.
+    Существующие записи не перезаписываются: администратор может отключить
+    ноду вручную, и повторный запуск это не сбросит.
     """
     from .models import AdFreeServer
     from nodes.models import VpnNode
-
-    if not force:
-        existing_count = AdFreeServer.objects.count()
-        if existing_count:
-            return 0, existing_count
 
     created = 0
     existing = 0

@@ -115,7 +115,7 @@ class AdFreeServerAdmin(admin.ModelAdmin):
     search_fields = ("node__name", "node__country_code", "node__ip_address")
     autocomplete_fields = ("node",)
     readonly_fields = ("created_at", "updated_at")
-    actions = ("seed_yt_servers",)
+    actions = ("seed_adfree_servers",)
     fieldsets = (
         (
             "Сервер",
@@ -123,18 +123,18 @@ class AdFreeServerAdmin(admin.ModelAdmin):
                 "fields": ("node", "is_included"),
                 "description": (
                     "Профиль «Без рекламы» в подписке. По умолчанию сюда попадают "
-                    "наши ноды, имя которых заканчивается на YT."
+                    "ноды, имя которых начинается на AD или заканчивается на YT."
                 ),
             },
         ),
         ("Служебное", {"fields": ("created_at", "updated_at")}),
     )
 
-    @admin.action(description="Добавить все YT-ноды")
-    def seed_yt_servers(self, request, queryset):
+    @admin.action(description="Добавить все AD/YT-ноды")
+    def seed_adfree_servers(self, request, queryset):
         from .adfree import seed_default_adfree_servers
 
-        created, existing = seed_default_adfree_servers(force=True)
+        created, existing = seed_default_adfree_servers()
         self.message_user(
             request,
             f"Добавлено серверов без рекламы: {created}, уже было: {existing}.",

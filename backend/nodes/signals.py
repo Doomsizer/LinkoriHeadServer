@@ -48,10 +48,7 @@ def _should_provision(instance: VpnNode, previous_state: dict | None) -> bool:
 
 
 @receiver(post_save, sender=VpnNode)
-def add_yt_node_to_adfree_profile(sender, instance: VpnNode, created: bool, **kwargs):
-    if not created:
-        return
-
+def add_adfree_node_to_adfree_profile(sender, instance: VpnNode, **kwargs):
     from billing.adfree import name_is_adfree
 
     if not name_is_adfree(instance.name):

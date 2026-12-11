@@ -5,7 +5,7 @@ from billing.adfree import ensure_adfree_server_table, seed_default_adfree_serve
 
 
 class Command(BaseCommand):
-    help = "Заполняет профиль «Без рекламы» нодами, имя которых заканчивается на YT."
+    help = "Заполняет профиль «Без рекламы» нодами, имя которых начинается на AD или заканчивается на YT."
 
     def handle(self, *args, **options):
         try:
