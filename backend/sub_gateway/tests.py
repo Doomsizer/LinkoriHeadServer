@@ -4,7 +4,7 @@ import uuid
 from datetime import timedelta
 from urllib.parse import unquote
 
-from django.test import Client, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import Resolver404, resolve
 from django.utils import timezone
 
@@ -22,6 +22,7 @@ from .uri_builder import (
     LEAST_LOAD_TOLERANCE,
     MAX_OUTBOUNDS_PER_CONFIG,
     MAX_XRAY_CONFIGS,
+    _uri_to_xray_outbound,
 )
 
 
@@ -769,3 +770,30 @@ class ClashAndDeeplinkTests(TestCase):
         self.assertIn("/open/prizrakbox", body)
         self.assertNotIn("Hiddify", body)
         self.assertNotIn("/open/hiddify", body)
+
+
+class XrayTlsConfigTests(SimpleTestCase):
+    def test_allow_insecure_not_emitted(self):
+        uris = [
+            "hysteria2://11111111-1111-1111-1111-111111111111@example.com:443"
+            "?sni=example.com&insecure=1#test",
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443"
+            "?type=ws&security=tls&sni=example.com&insecure=1&path=/ws#test",
+        ]
+
+        for uri in uris:
+            outbound = _uri_to_xray_outbound(uri, "test")
+            self.assertIsNotNone(outbound, uri)
+            self.assertNotIn("allowInsecure", json.dumps(outbound), uri)
+
+    def test_pinned_cert_is_kept(self):
+        pin = "a" * 64
+        outbound = _uri_to_xray_outbound(
+            f"hysteria2://11111111-1111-1111-1111-111111111111@example.com:443"
+            f"?sni=example.com&insecure=1&pinSHA256={pin}#test",
+            "test",
+        )
+
+        self.assertIsNotNone(outbound)
+        tls_settings = outbound["streamSettings"]["tlsSettings"]
+        self.assertEqual(tls_settings["pinnedPeerCertSha256"], pin)

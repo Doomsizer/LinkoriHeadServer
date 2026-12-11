@@ -573,7 +573,6 @@ def _inbound_to_xray_outbound(
         alpn_list = [x.strip() for x in alpn_str.split(",") if x.strip()] or ["h3"]
         tls_settings: dict = {
             "alpn": alpn_list,
-            "allowInsecure": bool(extra.get("insecure")),
         }
         sni = str(extra.get("sni", "") or "").strip()
         if sni:
@@ -646,9 +645,7 @@ def _uri_to_xray_outbound(uri: str, tag: str) -> dict | None:
             }
         elif security == "tls":
             alpn_raw = q("alpn")
-            tls_settings: dict = {
-                "allowInsecure": q("allowInsecure") in ("1", "true") or q("insecure") in ("1", "true"),
-            }
+            tls_settings: dict = {}
             if q("sni"):
                 tls_settings["serverName"] = q("sni")
             if q("fp"):
@@ -691,7 +688,6 @@ def _uri_to_xray_outbound(uri: str, tag: str) -> dict | None:
         alpn_list = [x.strip() for x in alpn_raw.split(",") if x.strip()] or ["h3"]
         tls_settings = {
             "alpn": alpn_list,
-            "allowInsecure": q("insecure") in ("1", "true", "yes"),
         }
         if q("sni"):
             tls_settings["serverName"] = q("sni")
