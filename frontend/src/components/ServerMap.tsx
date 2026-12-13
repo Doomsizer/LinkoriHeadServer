@@ -28,6 +28,7 @@ const MAP_BOTTOM = -58;
 const LATENCY_RANGE = "180–220";
 const MAP_VIEWBOX_WIDTH = 1100;
 const MAP_VIEWBOX_HEIGHT = 500;
+const MAP_ASPECT = MAP_VIEWBOX_WIDTH / MAP_VIEWBOX_HEIGHT;
 const MAX_SNAP_DISTANCE = 24;
 
 // Канада и США находятся рядом, поэтому на карте разводим их по соседним точкам суши.
@@ -154,6 +155,35 @@ function markerPoint(lat: number, lon: number, code: string) {
   return snapToLand(project(lat, lon));
 }
 
+function fitMapPoint(
+  point: { left: number; top: number },
+  width: number,
+  height: number,
+) {
+  if (width <= 0 || height <= 0) return point;
+
+  const containerAspect = width / height;
+  let contentWidth = width;
+  let contentHeight = height;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (containerAspect > MAP_ASPECT) {
+    contentHeight = height;
+    contentWidth = height * MAP_ASPECT;
+    offsetX = (width - contentWidth) / 2;
+  } else {
+    contentWidth = width;
+    contentHeight = width / MAP_ASPECT;
+    offsetY = (height - contentHeight) / 2;
+  }
+
+  return {
+    left: ((offsetX + (point.left / 100) * contentWidth) / width) * 100,
+    top: ((offsetY + (point.top / 100) * contentHeight) / height) * 100,
+  };
+}
+
 function formatCoord(value: number, axis: "lat" | "lon"): string {
   const direction = axis === "lat" ? (value >= 0 ? "N" : "S") : value >= 0 ? "E" : "W";
   return `${Math.abs(value).toFixed(2)}° ${direction}`;
@@ -180,6 +210,7 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
   const [activeCode, setActiveCode] = useState("NL");
   const [isZoomed, setIsZoomed] = useState(false);
   const [liveStats, setLiveStats] = useState<PublicServerStats | null>(null);
+  const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const mapRef = useRef<HTMLDivElement | null>(null);
 
   // Страховка от устаревшей статической страницы: карта всегда добирает свежие данные.
@@ -203,6 +234,28 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
   }, []);
 
   const statsData = liveStats ?? stats;
+
+  useEffect(() => {
+    const element = mapRef.current;
+    if (!element) return;
+
+    const updateSize = () => {
+      setMapSize({
+        width: element.clientWidth,
+        height: element.clientHeight,
+      });
+    };
+
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(element);
+    window.addEventListener("resize", updateSize);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateSize);
+    };
+  }, [statsData]);
 
   const rows = useMemo<LocationRow[]>(() => {
     const apiByCode = new Map(
@@ -274,7 +327,11 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
 
   const activePoint =
     active.lat !== null && active.lon !== null
-      ? markerPoint(active.lat, active.lon, active.code)
+      ? fitMapPoint(
+          markerPoint(active.lat, active.lon, active.code),
+          mapSize.width,
+          mapSize.height,
+        )
       : null;
 
   const mapLocations = rows.filter(
@@ -370,7 +427,11 @@ export function ServerMap({ stats }: { stats: PublicServerStats | null }) {
             )}
 
             {mapLocations.map((item) => {
-              const point = markerPoint(item.lat, item.lon, item.code);
+              const point = fitMapPoint(
+                markerPoint(item.lat, item.lon, item.code),
+                mapSize.width,
+                mapSize.height,
+              );
               const isActive = item.code === active.code;
               const size = 7 + Math.min(item.servers ?? 1, 10) * 0.55;
 
