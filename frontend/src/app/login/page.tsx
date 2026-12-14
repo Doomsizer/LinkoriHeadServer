@@ -4,11 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { hasLocalLegalConsent } from "@/lib/consent";
-import {
-  captureReferralFromUrl,
-  clearPendingRefCode,
-  getPendingRefCode,
-} from "@/lib/referral";
+import { captureAttributionFromUrl } from "@/lib/attribution";
+import { getPendingRefCode } from "@/lib/referral";
 
 function getCookie(name: string): string {
   const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
@@ -31,7 +28,7 @@ export default function LoginPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    captureReferralFromUrl();
+    captureAttributionFromUrl();
     fetch("/api/accounts/me/", { credentials: "include" })
       .then((res) => {
         if (res.ok) router.replace("/cabinet");
@@ -60,7 +57,6 @@ export default function LoginPage() {
         const data = await res.json();
         if (data.status === "confirmed") {
           clearInterval(interval);
-          clearPendingRefCode();
           window.dispatchEvent(new Event("linkori-auth-changed"));
           router.replace("/cabinet");
         }
@@ -121,7 +117,6 @@ export default function LoginPage() {
         setErrorMsg(data.detail || "Неверный код подтверждения.");
         return;
       }
-      clearPendingRefCode();
       window.dispatchEvent(new Event("linkori-auth-changed"));
       router.replace("/cabinet");
     } catch {

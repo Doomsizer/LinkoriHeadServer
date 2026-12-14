@@ -4,7 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import type { PublicPlan } from "@/lib/api";
 import { hasLocalLegalConsent } from "@/lib/consent";
-import { clearPendingRefCode, getPendingRefCode } from "@/lib/referral";
+import { getPendingRefCode } from "@/lib/referral";
 
 interface MeUser {
   id: number;
@@ -183,7 +183,6 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
         setErrorMessage(data.detail || "Неверный код подтверждения.");
         return;
       }
-      clearPendingRefCode();
       await refreshSession();
       window.dispatchEvent(new Event("linkori-auth-changed"));
       setOtpSent(false);

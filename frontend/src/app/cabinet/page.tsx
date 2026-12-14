@@ -97,6 +97,19 @@ export default function CabinetPage() {
   }
 
   useEffect(() => {
+    const onAttributionApplied = () => {
+      void loadProfile();
+    };
+    window.addEventListener("linkori-attribution-applied", onAttributionApplied);
+    return () => {
+      window.removeEventListener(
+        "linkori-attribution-applied",
+        onAttributionApplied,
+      );
+    };
+  }, []);
+
+  useEffect(() => {
     loadProfile();
 
     const params = new URLSearchParams(window.location.search);

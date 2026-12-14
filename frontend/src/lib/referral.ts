@@ -22,6 +22,17 @@ export function getPendingRefCode(): string {
   }
 }
 
+export function setPendingRefCode(code: string): void {
+  if (typeof window === "undefined") return;
+  const normalized = (code || "").trim();
+  if (!normalized) return;
+  try {
+    window.localStorage.setItem(REF_STORAGE_KEY, normalized);
+  } catch {
+    // Игнорируем недоступное хранилище.
+  }
+}
+
 export function clearPendingRefCode(): void {
   if (typeof window === "undefined") return;
   try {

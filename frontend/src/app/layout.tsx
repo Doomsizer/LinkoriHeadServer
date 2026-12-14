@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ConsentGate } from "@/components/ConsentGate";
 import { Footer } from "@/components/Footer";
 import { Navbar } from "@/components/Navbar";
+import { AttributionHandler } from "@/components/AttributionHandler";
 import "./globals.css";
 
 const SITE_URL = "https://linkori.org";
@@ -93,6 +94,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <main className="flex-1">{children}</main>
         <Footer />
         <ConsentGate />
+        <AttributionHandler />
       </body>
     </html>
   );
