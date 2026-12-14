@@ -96,7 +96,9 @@ export function AttributionHandler() {
             );
           } else if (response.status === 400 || response.status === 404) {
             clearPendingPromoCode();
-            messages.push(data.detail || "Промокод не активирован.");
+            const detail =
+              typeof data.detail === "string" ? data.detail : "";
+            messages.push(detail || "Промокод не активирован.");
           }
         } catch {
           // Сеть недоступна: оставляем промокод до следующей попытки.
