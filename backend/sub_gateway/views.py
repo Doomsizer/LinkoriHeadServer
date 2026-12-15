@@ -33,6 +33,9 @@ from .uri_builder import (
     MAX_AUTO_OUTBOUNDS,
     MAX_CLASH_PROXIES,
     build_clash_yaml_payload,
+    build_expired_clash_payload,
+    build_expired_subscription_payload,
+    build_expired_xray_payload,
     build_inbound_uri,
     build_subscription_payload,
     build_xray_country_grouped_payload,
@@ -469,6 +472,23 @@ class SubscriptionOpenAppView(View):
 class SubscriptionGatewayView(View):
     http_method_names = ["get", "head"]
 
+    def _expired_response(self, request, subscription: Subscription, user_agent: str) -> HttpResponse:
+        if is_xray_json_client(request, user_agent):
+            payload = build_expired_xray_payload()
+            content_type = "application/json; charset=utf-8"
+        elif is_clash_yaml_client(request, user_agent):
+            payload = build_expired_clash_payload()
+            content_type = "application/yaml; charset=utf-8"
+        else:
+            payload = build_expired_subscription_payload()
+            content_type = "text/plain; charset=utf-8"
+
+        response = HttpResponse(payload, content_type=content_type, status=200)
+        for header_name, header_value in build_subscription_headers(subscription).items():
+            response[header_name] = header_value
+        response["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        return response
+
     def get(self, request, sub_token: str):
         is_admin_test = is_admin_test_token(sub_token)
 
@@ -482,9 +502,13 @@ class SubscriptionGatewayView(View):
 
         # 1. Отсекаем браузеры красивой страницей без конфигов серверов
         if is_browser_request(request):
+            now = timezone.now()
+            is_expired = subscription is not None and not subscription.is_valid_now(now)
             base_sub_url = f"https://{settings.SUB_GATEWAY_HOST}/{sub_token}"
             context = {
                 "sub_exists": subscription is not None or is_admin_test,
+                "is_expired": is_expired,
+                "renew_url": f"{settings.SUB_WEB_URL.rstrip('/')}/cabinet",
                 "web_url": settings.SUB_WEB_URL,
                 "support_url": settings.SUB_SUPPORT_URL,
                 "plan_name": (
@@ -522,7 +546,12 @@ class SubscriptionGatewayView(View):
         if subscription is None:
             return HttpResponse(status=404)
 
-        # 3. Проверяем наличие и корректность x-hwid
+        # 3. Истекшая подписка: отдаем валидную заглушку, чтобы клиент импортировал токен
+        user_agent = request.headers.get("User-Agent", "").strip()[:255]
+        if not subscription.is_valid_now(timezone.now()):
+            return self._expired_response(request, subscription, user_agent)
+
+        # 4. Проверяем наличие и корректность x-hwid
         raw_hwid = request.headers.get("x-hwid", "").strip()
         if not raw_hwid or not HWID_REGEX.match(raw_hwid):
             response = HttpResponse(status=403)
@@ -531,18 +560,9 @@ class SubscriptionGatewayView(View):
             response["Cache-Control"] = "no-store"
             return response
 
-        # 4. Проверяем активность подписки, срок действия и лимит трафика
-        if not subscription.is_valid_now(timezone.now()):
-            response = HttpResponse(status=403)
-            for k, v in build_subscription_headers(subscription).items():
-                response[k] = v
-            response["Cache-Control"] = "no-store"
-            return response
-
         device_os = request.headers.get("x-device-os", "").strip()[:64]
         ver_os = request.headers.get("x-ver-os", "").strip()[:64]
         device_model = request.headers.get("x-device-model", "").strip()[:128]
-        user_agent = request.headers.get("User-Agent", "").strip()[:255]
         client_ip = get_client_ip(request)
 
         # 5. Атомарная проверка лимита устройств и регистрация HWID

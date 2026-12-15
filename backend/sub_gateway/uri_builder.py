@@ -1541,3 +1541,72 @@ def build_xray_flat_payload(items: Iterable[tuple[NodeInbound, str]]) -> str:
             )
         )
     return json.dumps(configs, ensure_ascii=False)
+
+
+EXPIRED_PROFILE_NAME = "Продлите подписку"
+EXPIRED_SERVER_NAME = "Продлите подписку, чтобы вернуть токен"
+EXPIRED_DUMMY_UUID = "11111111-1111-1111-1111-111111111111"
+
+
+def _expired_xray_outbound() -> dict:
+    return {
+        "tag": EXPIRED_SERVER_NAME,
+        "protocol": "vless",
+        "settings": {
+            "vnext": [
+                {
+                    "address": "127.0.0.1",
+                    "port": 1,
+                    "users": [
+                        {
+                            "id": EXPIRED_DUMMY_UUID,
+                            "encryption": "none",
+                        }
+                    ],
+                }
+            ]
+        },
+        "streamSettings": {"network": "tcp"},
+    }
+
+
+def build_expired_xray_payload() -> str:
+    config = _make_xray_group_config(
+        remarks=EXPIRED_PROFILE_NAME,
+        outbounds=[_expired_xray_outbound()],
+    )
+    return json.dumps([config], ensure_ascii=False)
+
+
+def build_expired_clash_payload() -> str:
+    proxy = {
+        "name": EXPIRED_SERVER_NAME,
+        "type": "vless",
+        "server": "127.0.0.1",
+        "port": 1,
+        "uuid": EXPIRED_DUMMY_UUID,
+        "network": "tcp",
+        "udp": False,
+        "tls": False,
+    }
+    group = {
+        "name": EXPIRED_PROFILE_NAME,
+        "type": "select",
+        "proxies": [EXPIRED_SERVER_NAME],
+    }
+    config = {
+        "mode": "rule",
+        "proxies": [proxy],
+        "proxy-groups": [group],
+        "rules": [f"MATCH,{EXPIRED_PROFILE_NAME}"],
+    }
+    return "\n".join(["# Linkori — доступ закончился", *_dump_yaml(config)]) + "\n"
+
+
+def build_expired_subscription_payload() -> str:
+    uri = (
+        f"vless://{EXPIRED_DUMMY_UUID}@127.0.0.1:1"
+        "?encryption=none&type=tcp&security=none"
+        f"#{quote(EXPIRED_SERVER_NAME)}"
+    )
+    return base64.b64encode(uri.encode("utf-8")).decode("ascii")

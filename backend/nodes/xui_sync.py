@@ -948,3 +948,64 @@ def sync_user_subscription_on_all_panels(
         "clients_updated": total_updated,
         "errors": errors,
     }
+
+
+def delete_user_subscription_from_all_panels(user, timeout: float = 10.0) -> dict:
+    """Удаляет клиента пользователя из всех включенных панелей 3x-ui."""
+    client_email = f"tg_{user.telegram_id}" if user.telegram_id else f"user_{user.id}"
+    email_q = quote(client_email, safe="")
+    nodes = list(VpnNode.objects.all().order_by("priority", "id"))
+    deleted = 0
+    not_found = 0
+    errors: list[dict] = []
+
+    for node in nodes:
+        if not (node.panel_api_token or "").strip():
+            errors.append(
+                {"node_id": node.id, "node_name": node.name, "error": "missing_api_token"}
+            )
+            continue
+
+        base_url = _normalize_panel_base_url(node.panel_url)
+        headers = _build_auth_headers(node)
+        url = f"{base_url}/panel/api/clients/del/{email_q}"
+
+        try:
+            with httpx.Client(
+                timeout=timeout,
+                verify=node.panel_verify_ssl,
+                follow_redirects=True,
+            ) as client:
+                response = client.post(url, headers=headers)
+                if response.status_code == 404:
+                    not_found += 1
+                    continue
+                response.raise_for_status()
+                data = response.json() if response.content else {}
+                if data.get("success", True):
+                    deleted += 1
+                else:
+                    errors.append(
+                        {
+                            "node_id": node.id,
+                            "node_name": node.name,
+                            "error": str(data.get("msg") or "delete rejected"),
+                        }
+                    )
+        except (httpx.HTTPError, ValueError) as exc:
+            errors.append(
+                {"node_id": node.id, "node_name": node.name, "error": str(exc)}
+            )
+            logger.warning(
+                "Не удалось удалить клиента %s с «%s»: %s",
+                client_email,
+                node.name,
+                exc,
+            )
+
+    return {
+        "nodes_total": len(nodes),
+        "deleted": deleted,
+        "not_found": not_found,
+        "errors": errors,
+    }

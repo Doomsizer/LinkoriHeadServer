@@ -20,6 +20,7 @@ from billing.services import BillingError, apply_referral_reward, redeem_promo_c
 from billing.tasks import (
     _nudge_kind,
     _nudge_text,
+    remove_expired_subscription_clients,
     send_promo_activation_nudge,
     send_subscription_nudges,
 )
@@ -347,3 +348,31 @@ class AdFreeNameTests(TestCase):
         self.assertGreaterEqual(created, 1)
         self.assertGreaterEqual(existing, 1)
         self.assertTrue(AdFreeServer.objects.filter(node=ad_node).exists())
+
+
+class ExpiredClientCleanupTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="expired_cleanup", telegram_id=9901)
+        self.plan = Plan.objects.create(
+            code="expired_cleanup_plan",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=15000,
+            max_devices=3,
+        )
+        Subscription.objects.create(
+            user=self.user,
+            plan=self.plan,
+            max_devices=3,
+            status=Subscription.Status.EXPIRED,
+            expires_at=timezone.now() - timedelta(days=6),
+        )
+
+    @patch("billing.tasks.delete_user_subscription_from_all_panels")
+    def test_removes_old_expired_client_once(self, delete_mock):
+        delete_mock.return_value = {"errors": [], "deleted": 1}
+        cache.clear()
+
+        self.assertEqual(remove_expired_subscription_clients(), 1)
+        self.assertEqual(remove_expired_subscription_clients(), 0)
+        self.assertEqual(delete_mock.call_count, 1)

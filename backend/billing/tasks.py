@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from nodes.xui_sync import (
     XuiSyncError,
+    delete_user_subscription_from_all_panels,
     sync_active_subscriptions_to_node,
     sync_user_subscription_on_all_panels,
 )
@@ -19,6 +20,7 @@ from .models import Payment, Subscription
 logger = logging.getLogger(__name__)
 
 NUDGE_CACHE_PREFIX = "billing:nudge:"
+PANEL_CLEANUP_CACHE_PREFIX = "billing:panel_cleanup:"
 NUDGE_CACHE_TTL = 60 * 60 * 24 * 60
 NUDGE_START_HOUR = 8
 NUDGE_END_HOUR = 20
@@ -336,6 +338,57 @@ def send_promo_activation_nudge(subscription_id: str):
 
     cache.delete(cache_key)
     return False
+
+
+@shared_task(ignore_result=True)
+def remove_expired_subscription_clients():
+    now = timezone.now()
+    cutoff = now - timedelta(days=5)
+    subscriptions = (
+        Subscription.objects.select_related("user")
+        .filter(
+            status=Subscription.Status.EXPIRED,
+            expires_at__lte=cutoff,
+        )
+        .order_by("user_id", "-expires_at")
+    )
+
+    seen_users: set[int] = set()
+    removed = 0
+
+    for subscription in subscriptions:
+        if subscription.user_id in seen_users:
+            continue
+        seen_users.add(subscription.user_id)
+
+        if Subscription.objects.filter(
+            user_id=subscription.user_id,
+            status=Subscription.Status.ACTIVE,
+            expires_at__gt=now,
+        ).exists():
+            continue
+
+        cache_key = (
+            f"{PANEL_CLEANUP_CACHE_PREFIX}{subscription.user_id}:"
+            f"{subscription.expires_at:%Y%m%d%H%M}"
+        )
+        if not cache.add(cache_key, 1, timeout=NUDGE_CACHE_TTL):
+            continue
+
+        result = delete_user_subscription_from_all_panels(subscription.user)
+        if result["errors"]:
+            cache.delete(cache_key)
+            logger.warning(
+                "Очистка панелей для %s завершилась с ошибками: %s",
+                subscription.user_id,
+                result["errors"],
+            )
+            continue
+
+        subscription.devices.all().delete()
+        removed += result["deleted"]
+
+    return removed
 
 
 @shared_task(ignore_result=True)

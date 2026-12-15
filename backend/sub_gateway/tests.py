@@ -850,6 +850,61 @@ class AdFreePublicConfigTests(TestCase):
         self.assertIn(self.uri, _select_adfree_public_uris(limit=5))
 
 
+@override_settings(
+    ALLOWED_HOSTS=["sub.linkori.org", "linkori.org", "testserver"]
+)
+class ExpiredSubscriptionGatewayTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="expired_user", telegram_id=9801)
+        self.plan = Plan.objects.create(
+            code="expired_plan",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=15000,
+            max_devices=3,
+        )
+        self.subscription = Subscription.objects.create(
+            user=self.user,
+            plan=self.plan,
+            max_devices=3,
+            status=Subscription.Status.EXPIRED,
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+
+    def _get(self, user_agent="Happ/3.9.0", query=""):
+        return self.client.get(
+            f"/{self.subscription.sub_token}{query}",
+            HTTP_HOST="sub.linkori.org",
+            HTTP_ACCEPT="*/*",
+            HTTP_USER_AGENT=user_agent,
+        )
+
+    def test_xray_payload_contains_renew_placeholder(self):
+        response = self._get()
+
+        self.assertEqual(response.status_code, 200)
+        configs = json.loads(response.content.decode("utf-8"))
+        self.assertEqual(configs[0]["remarks"], "Продлите подписку")
+        outbounds = configs[0]["outbounds"]
+        self.assertEqual(outbounds[0]["tag"], "Продлите подписку, чтобы вернуть токен")
+        self.assertIn("127.0.0.1", json.dumps(outbounds))
+
+    def test_clash_payload_contains_renew_placeholder(self):
+        response = self._get(user_agent="PrizrakBox/1.0", query="?format=clash")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode("utf-8")
+        self.assertIn("Продлите подписку, чтобы вернуть токен", body)
+        self.assertIn("Продлите подписку", body)
+
+    def test_base64_payload_contains_renew_placeholder(self):
+        response = self._get(user_agent="curl/8.5", query="?format=uri")
+
+        self.assertEqual(response.status_code, 200)
+        decoded = unquote(base64.b64decode(response.content).decode("utf-8"))
+        self.assertIn("Продлите подписку, чтобы вернуть токен", decoded)
+
+
 class XrayTlsConfigTests(SimpleTestCase):
     def test_allow_insecure_not_emitted(self):
         uris = [

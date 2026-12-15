@@ -173,6 +173,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "billing.tasks.send_subscription_nudges",
         "schedule": 3600.0,
     },
+    "billing-remove-expired-clients": {
+        "task": "billing.tasks.remove_expired_subscription_clients",
+        "schedule": 3600.0,
+    },
 }
 
 # Шлюз подписок (автообновление строго 1 час)

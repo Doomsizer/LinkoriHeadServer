@@ -134,14 +134,31 @@
 </head>
 <body>
 <div class="card">
-    <span class="badge">Linkori</span>
-    <h1>Подключение доступа</h1>
+    <span class="badge">{% if is_expired %}Требуется продление{% else %}Linkori{% endif %}</span>
+    <h1>{% if is_expired %}Подписка закончилась{% else %}Подключение доступа{% endif %}</h1>
     <p class="sub">
+        {% if is_expired %}
+        Срок действия истек. Продлите доступ, чтобы снова пользоваться Linkori VPN.
+        {% else %}
         Эта ссылка предназначена для клиентских приложений. Скопируйте ее или нажмите на свое
         приложение ниже.
+        {% endif %}
     </p>
 
-    {% if sub_exists %}
+    {% if is_expired %}
+    <div class="meta">
+        <div class="meta-item">
+            <div class="meta-label">Тариф</div>
+            <div class="meta-val">{{ plan_name }}</div>
+        </div>
+        <div class="meta-item">
+            <div class="meta-label">Истек</div>
+            <div class="meta-val">{{ expires_date }}</div>
+        </div>
+    </div>
+
+    <a class="btn-primary" href="{{ renew_url }}">Продлить подписку</a>
+    {% elif sub_exists %}
     <div class="meta">
         <div class="meta-item">
             <div class="meta-label">Тариф</div>
