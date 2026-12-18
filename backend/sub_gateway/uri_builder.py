@@ -767,13 +767,28 @@ def _make_xray_group_config(
                 "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
             }
         ],
-        "outbounds": outbounds + [{"tag": "direct", "protocol": "freedom"}],
+        "outbounds": outbounds
+        + [
+            {"tag": "blocked", "protocol": "blackhole"},
+            {"tag": "direct", "protocol": "freedom"},
+        ],
     }
 
     if local_direct:
         config["dns"] = _build_client_dns()
 
     rules = _build_local_routing_rules() if local_direct else []
+    # QUIC от Google (включая YouTube) плохо работает через Hysteria2:
+    # режем UDP 443 к geoip:google, чтобы клиент ушел на TCP.
+    rules.append(
+        {
+            "type": "field",
+            "network": "udp",
+            "port": "443",
+            "ip": ["geoip:google"],
+            "outboundTag": "blocked",
+        }
+    )
 
     if len(outbounds) >= 2:
         prefixes = [p for p in ("prem-", "pub-") if any(o["tag"].startswith(p) for o in outbounds)]
@@ -1280,6 +1295,7 @@ def _build_clash_rules(local_direct: bool = True) -> list[str]:
         rules.extend(
             f"DST-PORT,{port},DIRECT" for port in LOCAL_DIRECT_PORTS.split(",") if port
         )
+    rules.append("AND,((NETWORK,UDP),(DST-PORT,443),(GEOIP,google)),REJECT")
     rules.append(f"MATCH,{CLASH_AUTO_GROUP}")
     return rules
 

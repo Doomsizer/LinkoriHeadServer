@@ -25,6 +25,8 @@ from .uri_builder import (
     MAX_OUTBOUNDS_PER_CONFIG,
     MAX_XRAY_CONFIGS,
     ADFREE_PROFILE_NAME,
+    _build_clash_rules,
+    _make_xray_group_config,
     _uri_to_xray_outbound,
     build_clash_yaml_payload,
     build_subscription_payload,
@@ -280,7 +282,11 @@ class HappXrayPayloadTests(TestCase):
 
     @staticmethod
     def _proxy_outbounds(config):
-        return [o for o in config["outbounds"] if o.get("protocol") != "freedom"]
+        return [
+            o
+            for o in config["outbounds"]
+            if o.get("protocol") not in {"freedom", "blackhole"}
+        ]
 
     def test_balancer_ping_is_tuned_and_not_cutting_live_servers(self):
         configs = self._payload()
@@ -569,7 +575,12 @@ class AdminTestSubscriptionTests(TestCase):
             self.assertNotIn("observatory", config)
             self.assertNotIn("balancers", config["routing"])
             self.assertNotIn("dns", config)
-            self.assertEqual(config["routing"]["rules"][0]["outboundTag"], "proxy")
+            rules = config["routing"]["rules"]
+            self.assertEqual(rules[-1]["outboundTag"], "proxy")
+            blocked_idx = next(
+                i for i, rule in enumerate(rules) if rule.get("outboundTag") == "blocked"
+            )
+            self.assertLess(blocked_idx, len(rules) - 1)
             self.assertIn("198.51.100.40", config["remarks"])
 
         by_port = {c["outbounds"][0]["settings"].get("port") or
@@ -888,6 +899,17 @@ class ExpiredSubscriptionGatewayTests(TestCase):
         outbounds = configs[0]["outbounds"]
         self.assertEqual(outbounds[0]["tag"], "Продлите подписку, чтобы вернуть токен")
         self.assertIn("127.0.0.1", json.dumps(outbounds))
+        self.assertTrue(
+            any(o.get("tag") == "blocked" and o.get("protocol") == "blackhole" for o in outbounds)
+        )
+        self.assertTrue(
+            any(
+                rule.get("outboundTag") == "blocked"
+                and rule.get("port") == "443"
+                and rule.get("ip") == ["geoip:google"]
+                for rule in configs[0]["routing"]["rules"]
+            )
+        )
 
     def test_clash_payload_contains_renew_placeholder(self):
         response = self._get(user_agent="PrizrakBox/1.0", query="?format=clash")
@@ -906,6 +928,64 @@ class ExpiredSubscriptionGatewayTests(TestCase):
 
 
 class XrayTlsConfigTests(SimpleTestCase):
+    def test_quic_google_blocked_in_xray_and_clash(self):
+        config = _make_xray_group_config(
+            "test",
+            [{"tag": "pub-0", "protocol": "vless", "settings": {}}],
+        )
+
+        outbounds = config["outbounds"]
+        blocked_tags = [
+            outbound.get("tag")
+            for outbound in outbounds
+            if outbound.get("protocol") == "blackhole"
+        ]
+        self.assertEqual(blocked_tags, ["blocked"])
+        # blackhole не должен попадать в выбор balancer.
+        self.assertEqual(config["outbounds"][-2]["tag"], "blocked")
+        self.assertEqual(config["outbounds"][-1]["tag"], "direct")
+
+        rules = config["routing"]["rules"]
+        quic_rule = {
+            "type": "field",
+            "network": "udp",
+            "port": "443",
+            "ip": ["geoip:google"],
+            "outboundTag": "blocked",
+        }
+        self.assertIn(quic_rule, rules)
+        catch_all_idx = next(
+            i for i, rule in enumerate(rules) if rule.get("outboundTag") == "pub-0"
+        )
+        self.assertLess(rules.index(quic_rule), catch_all_idx)
+
+        multi = _make_xray_group_config(
+            "multi",
+            [
+                {"tag": "prem-0", "protocol": "vless", "settings": {}},
+                {"tag": "pub-0", "protocol": "vless", "settings": {}},
+            ],
+        )
+        balancer = multi["routing"]["balancers"][0]
+        self.assertEqual(balancer["selector"], ["prem-"])
+        self.assertNotIn("blocked", balancer["selector"])
+        multi_rules = multi["routing"]["rules"]
+        quic_idx = multi_rules.index(quic_rule)
+        balancer_idx = next(i for i, rule in enumerate(multi_rules) if "balancerTag" in rule)
+        self.assertLess(quic_idx, balancer_idx)
+
+        clash_rules = _build_clash_rules()
+        self.assertTrue(
+            any(
+                "GEOIP,google" in rule
+                and "NETWORK,UDP" in rule
+                and "DST-PORT,443" in rule
+                and rule.endswith(",REJECT")
+                for rule in clash_rules
+            )
+        )
+        self.assertTrue(clash_rules[-1].startswith("MATCH,"))
+
     def test_allow_insecure_not_emitted(self):
         uris = [
             "hysteria2://11111111-1111-1111-1111-111111111111@example.com:443"
