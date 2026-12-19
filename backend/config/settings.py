@@ -201,6 +201,9 @@ BOT_USERNAME = os.getenv("BOT_USERNAME", "linkoribot").lstrip("@")
 TELEGRAM_AUTH_TTL_SECONDS = int(os.getenv("TELEGRAM_AUTH_TTL_SECONDS", "300"))
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "") or os.getenv("BOT_TOKEN", "")
 ADMIN_TELEGRAM_ID = os.getenv("ADMIN_TELEGRAM_ID", "")
+PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS = int(
+    os.getenv("PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS", "600")
+)
 
 # Почта (HTTPS API Resend по умолчанию, либо обычный SMTP)
 EMAIL_HOST = os.getenv("EMAIL_HOST", "")

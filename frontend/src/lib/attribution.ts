@@ -35,6 +35,32 @@ export function clearPendingPromoCode(): void {
   removeStorage(PROMO_STORAGE_KEY);
 }
 
+function readCookie(name: string): string {
+  if (typeof document === "undefined") return "";
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+function notifyPromoVisit(code: string, path: string): void {
+  try {
+    const csrf = readCookie("csrftoken");
+    void fetch("/api/billing/web/promo/visit/", {
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+        ...(csrf ? { "X-CSRFToken": csrf } : {}),
+      },
+      body: JSON.stringify({ code: code.slice(0, 64), path: path.slice(0, 255) }),
+    }).catch(() => {
+      // Уведомление администратору не должно мешать переходу по ссылке.
+    });
+  } catch {
+    // Уведомление администратору не должно мешать переходу по ссылке.
+  }
+}
+
 export function captureAttributionFromUrl(): void {
   if (typeof window === "undefined") return;
 
@@ -44,7 +70,9 @@ export function captureAttributionFromUrl(): void {
     const ref = (url.searchParams.get("ref") || "").trim();
 
     if (promo) {
-      writeStorage(PROMO_STORAGE_KEY, promo.toUpperCase());
+      const normalizedPromo = promo.toUpperCase();
+      writeStorage(PROMO_STORAGE_KEY, normalizedPromo);
+      notifyPromoVisit(normalizedPromo, url.pathname);
     }
     if (ref) {
       setPendingRefCode(ref);

@@ -8,6 +8,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
 
+from config.telegram import send_admin_telegram_text
+
 from nodes.xui_sync import (
     XuiSyncError,
     delete_user_subscription_from_all_panels,
@@ -21,10 +23,63 @@ logger = logging.getLogger(__name__)
 
 NUDGE_CACHE_PREFIX = "billing:nudge:"
 PANEL_CLEANUP_CACHE_PREFIX = "billing:panel_cleanup:"
+PROMO_VISIT_CACHE_PREFIX = "billing:promo_visit:"
 NUDGE_CACHE_TTL = 60 * 60 * 24 * 60
 NUDGE_START_HOUR = 8
 NUDGE_END_HOUR = 20
 NUDGE_SEND_PAUSE = 0.05
+PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS = 600
+
+
+def _format_promo_visit_alert(
+    code: str,
+    promo_status: str,
+    path: str = "",
+    username: str = "",
+    telegram_id: int | None = None,
+    email: str = "",
+) -> str:
+    lines = [
+        "🎟 Заход на сайт по промокоду",
+        "",
+        f"Код: {code}",
+        f"Статус кода: {promo_status}",
+    ]
+    if path:
+        lines.append(f"Страница: {path}")
+
+    user_parts: list[str] = []
+    clean_username = (username or "").strip().lstrip("@")
+    if clean_username:
+        user_parts.append(f"@{clean_username}")
+    if telegram_id:
+        user_parts.append(f"ID {telegram_id}")
+    clean_email = (email or "").strip()
+    if clean_email:
+        user_parts.append(clean_email)
+    lines.append("Пользователь: " + (", ".join(user_parts) if user_parts else "гость"))
+    return "\n".join(lines)
+
+
+@shared_task(ignore_result=True)
+def send_promo_visit_alert(
+    code: str,
+    promo_status: str,
+    path: str = "",
+    username: str = "",
+    telegram_id: int | None = None,
+    email: str = "",
+) -> bool:
+    """Сообщает администратору о заходе на сайт по ссылке с промокодом."""
+    text = _format_promo_visit_alert(
+        code=code,
+        promo_status=promo_status,
+        path=path,
+        username=username,
+        telegram_id=telegram_id,
+        email=email,
+    )
+    return send_admin_telegram_text(text)
 
 
 @shared_task(ignore_result=True)

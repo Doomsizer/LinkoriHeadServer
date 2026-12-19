@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { HolidayBanner } from "@/components/HolidayBanner";
 import { PricingSection } from "@/components/PricingSection";
 import { ServerMap } from "@/components/ServerMap";
 import { fetchPublicPlans, fetchPublicServerStats, type PublicPlan } from "@/lib/api";
@@ -122,6 +123,8 @@ export default async function HomePage() {
           __html: JSON.stringify(buildPageJsonLd(plans)).replace(/</g, "\\u003c"),
         }}
       />
+
+      <HolidayBanner />
 
       <section className="border-b border-[#8b5cf6]/20">
         <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 lg:grid-cols-[1fr_340px] lg:py-20">

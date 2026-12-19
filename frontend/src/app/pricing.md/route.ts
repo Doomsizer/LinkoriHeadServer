@@ -42,6 +42,11 @@ export async function GET(): Promise<Response> {
       lines.push(`## ${plan.name}`);
       lines.push("");
       lines.push(`- Цена: ${rub(plan.price_kopeks)}`);
+      if (plan.discount_percent && plan.original_price_kopeks) {
+        lines.push(
+          `- Скидка: −${plan.discount_percent}% (обычная цена ${rub(plan.original_price_kopeks)})`,
+        );
+      }
       lines.push(`- Срок: ${plan.duration_days} дн.`);
       lines.push(`- Устройств: до ${plan.max_devices}`);
       lines.push(

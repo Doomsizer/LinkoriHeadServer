@@ -249,6 +249,10 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
   const baseRub = selectedPlan ? selectedPlan.price_kopeks / 100 : 0;
   const feeRub = Math.round(baseRub * feePercent) / 100;
   const totalWithFeeRub = Math.round((baseRub + feeRub) * 100) / 100;
+  const selectedPlanDiscount = selectedPlan?.discount_percent ?? 0;
+  const selectedPlanOriginal =
+    selectedPlan?.original_price_kopeks ?? selectedPlan?.price_kopeks ?? 0;
+  const selectedDiscountLabel = (selectedPlan?.discount_label || "Скидка").trim();
 
   return (
     <section id="pricing" className="mx-auto max-w-6xl px-4 py-14">
@@ -258,7 +262,12 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
 
       {trialPlans.length > 0 && (
         <div className="mb-8 space-y-4">
-          {trialPlans.map((trial) => (
+          {trialPlans.map((trial) => {
+            const trialDiscount = trial.discount_percent ?? 0;
+            const trialOriginal = trial.original_price_kopeks ?? trial.price_kopeks;
+            const trialLabel = (trial.discount_label || "Скидка").trim();
+
+            return (
             <div
               key={trial.id}
               className="flex flex-col items-start justify-between gap-4 rounded-[22px] border border-[#f472b6]/40 bg-gradient-to-r from-[#23123c] to-[#160e31] p-6 shadow-[0_18px_45px_-15px_rgba(6,3,20,0.9)] sm:flex-row sm:items-center"
@@ -268,12 +277,22 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
                   <span className="rounded-lg border border-[#f472b6]/45 bg-[#f472b6]/15 px-2.5 py-1 text-xs font-bold text-[#fbcfe8]">
                     Пробный период • {formatDurationLabel(trial.duration_days)}
                   </span>
+                  {trialDiscount > 0 && (
+                    <span className="rounded-lg border border-[#7ae9eb]/40 bg-[#7ae9eb]/10 px-2.5 py-1 text-xs font-bold text-[#7ae9eb]">
+                      {trialLabel} −{trialDiscount}%
+                    </span>
+                  )}
                   <span className="text-xs text-[#9e96cc]">
                     Только СБП (+7% комиссия) • 1 раз для новых пользователей
                   </span>
                 </div>
-                <h3 className="mt-2.5 text-xl font-bold text-[#efeaff]">
-                  {trial.name} —{" "}
+                <h3 className="mt-2.5 flex flex-wrap items-baseline gap-2 text-xl font-bold text-[#efeaff]">
+                  <span>{trial.name} —</span>
+                  {trialDiscount > 0 && (
+                    <span className="text-base font-medium text-[#9e96cc] line-through">
+                      {formatRub(trialOriginal)}
+                    </span>
+                  )}
                   <span className="text-[#7ae9eb]">{formatRub(trial.price_kopeks)}</span>
                 </h3>
                 {trial.description && (
@@ -289,7 +308,8 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
                 Попробовать за {formatRub(trial.price_kopeks)}
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -303,6 +323,9 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
             baseMonthlyKopeks > 0 && plan.duration_days > (basePlan?.duration_days || 0)
               ? Math.round((1 - monthlyKopeks / baseMonthlyKopeks) * 100)
               : 0;
+          const planDiscount = plan.discount_percent ?? 0;
+          const planOriginal = plan.original_price_kopeks ?? plan.price_kopeks;
+          const planDiscountLabel = (plan.discount_label || "Скидка").trim();
 
           return (
             <div
@@ -314,27 +337,39 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-start justify-between gap-2">
                   <span className="inline-flex items-center rounded-lg border border-[#7ae9eb]/30 bg-[#7ae9eb]/10 px-2.5 py-1 text-xs font-bold text-[#7ae9eb]">
                     {formatDurationLabel(plan.duration_days)}
                   </span>
 
-                  {isBestValue ? (
-                    <span className="rounded-full border border-[#f472b6]/45 bg-[#f472b6]/15 px-2.5 py-0.5 text-xs font-semibold text-[#fbcfe8]">
-                      {discountPercent > 0 ? `Выгодно -${discountPercent}%` : "Самый выгодный"}
-                    </span>
-                  ) : (
-                    discountPercent > 0 && (
-                      <span className="rounded-full border border-[#8b5cf6]/35 bg-[#1f1444] px-2.5 py-0.5 text-xs font-semibold text-[#d8d0ff]">
-                        -{discountPercent}%
+                  <span className="flex flex-wrap items-center justify-end gap-1.5">
+                    {planDiscount > 0 && (
+                      <span className="rounded-full border border-[#f472b6]/45 bg-[#f472b6]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#fbcfe8]">
+                        {planDiscountLabel} −{planDiscount}%
                       </span>
-                    )
-                  )}
+                    )}
+                    {isBestValue ? (
+                      <span className="rounded-full border border-[#f472b6]/45 bg-[#f472b6]/15 px-2.5 py-0.5 text-xs font-semibold text-[#fbcfe8]">
+                        {discountPercent > 0 ? `Выгодно -${discountPercent}%` : "Самый выгодный"}
+                      </span>
+                    ) : (
+                      discountPercent > 0 && (
+                        <span className="rounded-full border border-[#8b5cf6]/35 bg-[#1f1444] px-2.5 py-0.5 text-xs font-semibold text-[#d8d0ff]">
+                          -{discountPercent}%
+                        </span>
+                      )
+                    )}
+                  </span>
                 </div>
 
                 <h3 className="mt-4 text-xl font-semibold text-[#efeaff]">{plan.name}</h3>
 
                 <div className="mt-3 flex flex-wrap items-baseline gap-2.5">
+                  {planDiscount > 0 && (
+                    <span className="text-base font-medium text-[#9e96cc] line-through">
+                      {formatRub(planOriginal)}
+                    </span>
+                  )}
                   <span className="text-4xl font-bold text-[#7ae9eb]">
                     {formatRub(plan.price_kopeks)}
                   </span>
@@ -381,6 +416,11 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
                 <h3 className="text-lg font-bold text-[#efeaff]">Оформление доступа</h3>
                 <p className="mt-1 text-sm text-[#9e96cc]">
                   {selectedPlan.name} ({formatDurationLabel(selectedPlan.duration_days)}) —{" "}
+                  {selectedPlanDiscount > 0 && (
+                    <span className="mr-1.5 text-xs text-[#9e96cc] line-through">
+                      {formatRub(selectedPlanOriginal)}
+                    </span>
+                  )}
                   <span className="font-semibold text-[#7ae9eb]">
                     {formatRub(selectedPlan.price_kopeks)}
                   </span>
@@ -536,6 +576,16 @@ export function PricingSection({ plans }: { plans: PublicPlan[] }) {
                     <span>Тариф:</span>
                     <span>{formatRubFloat(baseRub)}</span>
                   </div>
+                  {selectedPlanDiscount > 0 && (
+                    <div className="flex justify-between text-[11px] text-[#fbcfe8]">
+                      <span>
+                        {selectedDiscountLabel} −{selectedPlanDiscount}%
+                      </span>
+                      <span>
+                        −{formatRub(selectedPlanOriginal - selectedPlan.price_kopeks)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-[#9e96cc]">
                     <span>Комиссия (+{feePercent}%):</span>
                     <span>~{formatRubFloat(feeRub)}</span>

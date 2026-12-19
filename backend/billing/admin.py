@@ -5,6 +5,7 @@ from django.db.models import Count
 from .forms import SubscriptionLocationAdminForm
 from .models import (
     AdFreeServer,
+    HolidayCampaign,
     Payment,
     Plan,
     PromoCode,
@@ -330,3 +331,55 @@ class PromoCodeRedemptionAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(HolidayCampaign)
+class HolidayCampaignAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "is_active",
+        "theme_enabled",
+        "discount_percent",
+        "starts_at",
+        "ends_at",
+        "updated_at",
+    )
+    list_editable = ("is_active", "theme_enabled", "discount_percent")
+    list_filter = ("is_active", "theme_enabled", "include_trial")
+    search_fields = ("name", "banner_title", "banner_text", "discount_label")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("-created_at",)
+    fieldsets = (
+        (
+            "Кампания",
+            {
+                "fields": ("name", "is_active", "starts_at", "ends_at"),
+                "description": (
+                    "Пока кампания выключена или текущее время вне периода, "
+                    "скидка и праздничное оформление на сайте не показываются."
+                ),
+            },
+        ),
+        (
+            "Новогоднее оформление сайта",
+            {
+                "fields": ("theme_enabled", "banner_title", "banner_text"),
+                "description": (
+                    "Гирлянда, снежинки и баннер на главной. "
+                    "В тексте баннера можно использовать {percent} — "
+                    "подставится размер скидки."
+                ),
+            },
+        ),
+        (
+            "Скидка на тарифы",
+            {
+                "fields": ("discount_percent", "discount_label", "include_trial"),
+                "description": (
+                    "Скидка действует на сайте и в боте. "
+                    "Пробный период по умолчанию не скидывается."
+                ),
+            },
+        ),
+        ("Служебное", {"fields": ("created_at", "updated_at")}),
+    )

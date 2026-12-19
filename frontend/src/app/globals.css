@@ -109,6 +109,59 @@ body {
     0 0 22px rgba(244, 114, 182, 0.38);
 }
 
+.holiday-snow {
+  position: absolute;
+  top: -10vh;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(186, 230, 253, 0.55) 55%,
+    rgba(186, 230, 253, 0) 72%
+  );
+  animation-name: holiday-snowfall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@keyframes holiday-snowfall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(22px, 115vh, 0) rotate(210deg);
+  }
+}
+
+.holiday-bulb {
+  width: 6px;
+  height: 9px;
+  border-radius: 9999px;
+  background: #7ae9eb;
+  box-shadow: 0 0 10px 2px rgba(122, 233, 235, 0.65);
+  animation: holiday-twinkle 2.4s ease-in-out infinite alternate;
+}
+
+.holiday-bulb:nth-child(3n + 1) {
+  background: #f9a8d4;
+  box-shadow: 0 0 10px 2px rgba(244, 114, 182, 0.65);
+}
+
+.holiday-bulb:nth-child(3n + 2) {
+  background: #fde68a;
+  box-shadow: 0 0 10px 2px rgba(253, 230, 138, 0.6);
+}
+
+@keyframes holiday-twinkle {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -117,5 +170,14 @@ body {
   .atlas-node,
   .atlas-map-layer {
     transition: none;
+  }
+
+  .holiday-snow,
+  .holiday-bulb {
+    animation: none;
+  }
+
+  .holiday-snow {
+    display: none;
   }
 }

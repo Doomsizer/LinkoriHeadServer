@@ -3,6 +3,8 @@ import { ConsentGate } from "@/components/ConsentGate";
 import { Footer } from "@/components/Footer";
 import { Navbar } from "@/components/Navbar";
 import { AttributionHandler } from "@/components/AttributionHandler";
+import { HolidayDecor } from "@/components/HolidayDecor";
+import { HolidayProvider } from "@/components/HolidayProvider";
 import "./globals.css";
 
 const SITE_URL = "https://linkori.org";
@@ -90,11 +92,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(SITE_JSON_LD).replace(/</g, "\\u003c") }}
         />
-        <Navbar />
-        <main className="flex-1">{children}</main>
-        <Footer />
-        <ConsentGate />
-        <AttributionHandler />
+        <HolidayProvider>
+          <Navbar />
+          <main className="flex-1">{children}</main>
+          <Footer />
+          <ConsentGate />
+          <AttributionHandler />
+          <HolidayDecor />
+        </HolidayProvider>
       </body>
     </html>
   );

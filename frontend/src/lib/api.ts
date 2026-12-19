@@ -5,9 +5,25 @@ export interface PublicPlan {
   description: string;
   duration_days: number;
   price_kopeks: number;
+  original_price_kopeks?: number;
+  discount_percent?: number;
+  discount_label?: string;
+  discount_ends_at?: string | null;
   max_devices: number;
   traffic_limit_gb: number | null;
   is_trial: boolean;
+}
+
+export interface PublicHoliday {
+  active: boolean;
+  name?: string;
+  theme_enabled: boolean;
+  banner_title: string;
+  banner_text: string;
+  discount_percent: number;
+  discount_label: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
 }
 
 export interface LegalDocumentItem {

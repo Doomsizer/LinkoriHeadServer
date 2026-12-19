@@ -2,7 +2,8 @@ import secrets
 import uuid
 
 from django.conf import settings
-from django.core.validators import MinValueValidator
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -532,3 +533,92 @@ class PromoCodeRedemption(models.Model):
 
     def __str__(self) -> str:
         return f"{self.promo.code} -> {self.user} (+{self.days} дн.)"
+
+
+class HolidayCampaign(models.Model):
+    """
+    Праздничная кампания: новогоднее оформление сайта и скидка на тарифы.
+
+    Работает, пока is_active=True и текущее время попадает в период
+    starts_at..ends_at (пустые границы означают отсутствие ограничения).
+    """
+
+    name = models.CharField(
+        max_length=128,
+        default="Новый год",
+        verbose_name="Название",
+    )
+    is_active = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name="Включена",
+    )
+    starts_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Начало",
+        help_text="Пустое значение — начало без ограничения.",
+    )
+    ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Окончание",
+        help_text="Пустое значение — окончание без ограничения.",
+    )
+    theme_enabled = models.BooleanField(
+        default=True,
+        verbose_name="Новогоднее оформление сайта",
+        help_text="Показывать на сайте гирлянду, снежинки и праздничный баннер.",
+    )
+    banner_title = models.CharField(
+        max_length=160,
+        blank=True,
+        default="С Новым годом!",
+        verbose_name="Заголовок баннера",
+    )
+    banner_text = models.TextField(
+        blank=True,
+        default=(
+            "Праздничное настроение и приятные цены вместе с Linkori VPN."
+        ),
+        verbose_name="Текст баннера",
+        help_text=(
+            "Можно использовать {percent} — подставится размер скидки "
+            "при включенной скидке."
+        ),
+    )
+    discount_percent = models.PositiveSmallIntegerField(
+        default=20,
+        validators=[MaxValueValidator(90)],
+        verbose_name="Скидка на тарифы, %",
+        help_text="0 — без скидки. Скидка применяется на сайте и в боте.",
+    )
+    discount_label = models.CharField(
+        max_length=80,
+        blank=True,
+        default="Новогодняя скидка",
+        verbose_name="Подпись скидки",
+    )
+    include_trial = models.BooleanField(
+        default=False,
+        verbose_name="Скидка на пробный период",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создана")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Обновлена")
+
+    class Meta:
+        verbose_name = "Праздничная кампания"
+        verbose_name_plural = "Праздничные кампании"
+        ordering = ["-created_at"]
+
+    def clean(self):
+        super().clean()
+        if self.starts_at and self.ends_at and self.ends_at <= self.starts_at:
+            raise ValidationError(
+                {"ends_at": "Окончание должно быть позже начала."}
+            )
+
+    def __str__(self) -> str:
+        if self.discount_percent:
+            return f"{self.name} (-{self.discount_percent}%)"
+        return self.name

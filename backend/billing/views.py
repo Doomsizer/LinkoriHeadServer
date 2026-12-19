@@ -1,6 +1,7 @@
 import logging
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.http import HttpResponse
 from django.utils.decorators import method_decorator
@@ -14,8 +15,9 @@ from rest_framework.views import APIView
 
 from sub_gateway.views import get_client_ip
 
+from .holidays import get_active_holiday_campaign, serialize_holiday_campaign
 from .legal_docs import get_legal_documents_payload
-from .models import Payment, Plan
+from .models import Payment, Plan, PromoCode
 from .platega import verify_platega_headers
 from .services import (
     MAX_TRANSACTION_KOPEKS,
@@ -28,7 +30,12 @@ from .services import (
     serialize_subscription,
     sync_payment_status_with_provider,
 )
-from .tasks import send_promo_activation_nudge
+from .tasks import (
+    PROMO_VISIT_CACHE_PREFIX,
+    PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS,
+    send_promo_activation_nudge,
+    send_promo_visit_alert,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,16 @@ class WebPromoRedeemSerializer(serializers.Serializer):
     code = serializers.CharField(max_length=64, trim_whitespace=True)
 
 
+class WebPromoVisitSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=64, trim_whitespace=True)
+    path = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+
 class PublicPlanListView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -62,6 +79,19 @@ class PublicPlanListView(APIView):
             price_kopeks__lte=MAX_TRANSACTION_KOPEKS,
         ).order_by("sort_order", "price_kopeks", "id")
         return Response([serialize_plan(p) for p in plans], status=status.HTTP_200_OK)
+
+
+class PublicHolidayView(APIView):
+    """Публичные параметры активной праздничной кампании для сайта."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response(
+            serialize_holiday_campaign(get_active_holiday_campaign()),
+            status=status.HTTP_200_OK,
+        )
 
 
 class PublicLegalDocsView(APIView):
@@ -182,6 +212,61 @@ class WebPromoRedeemView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class WebPromoVisitView(APIView):
+    """Сообщает администратору о заходе на сайт по ссылке с промокодом."""
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = WebPromoVisitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        code = serializer.validated_data["code"].strip().upper()
+        path = (serializer.validated_data.get("path") or "").strip()
+        cooldown = max(
+            1,
+            int(
+                getattr(
+                    settings,
+                    "PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS",
+                    PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS,
+                )
+            ),
+        )
+        client_ip = get_client_ip(request) or "unknown"
+        cache_key = f"{PROMO_VISIT_CACHE_PREFIX}{code}:{client_ip}"
+
+        if cache.add(cache_key, 1, timeout=cooldown):
+            promo = PromoCode.objects.filter(code=code).first()
+            if promo is None:
+                promo_status = "не найден"
+            elif not promo.is_active:
+                promo_status = "выключен"
+            else:
+                promo_status = f"активен (+{promo.days} дн.)"
+
+            user = request.user
+            is_authed = bool(getattr(user, "is_authenticated", False))
+            try:
+                send_promo_visit_alert.delay(
+                    code=code,
+                    promo_status=promo_status,
+                    path=path,
+                    username=(getattr(user, "telegram_username", "") or "") if is_authed else "",
+                    telegram_id=(getattr(user, "telegram_id", None) or None) if is_authed else None,
+                    email=(getattr(user, "email", "") or "") if is_authed else "",
+                )
+            except Exception as exc:
+                cache.delete(cache_key)
+                logger.warning(
+                    "Не удалось поставить уведомление о заходе по промокоду в очередь: %s",
+                    exc,
+                )
+
+        return Response({"status": "ok"}, status=status.HTTP_200_OK)
 
 
 class PlategaWebhookView(APIView):

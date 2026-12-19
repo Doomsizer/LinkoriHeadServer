@@ -9,6 +9,7 @@ from accounts.email_utils import EmailValidationError, validate_email_domain
 from accounts.models import User
 from accounts.services import AccountLinkError, attach_or_merge_email
 
+from .holidays import get_plan_pricing
 from .models import (
     Payment,
     Plan,
@@ -50,13 +51,22 @@ def format_iso_utc(dt) -> str:
 
 
 def serialize_plan(plan: Plan) -> dict:
+    pricing = get_plan_pricing(plan)
     return {
         "id": plan.id,
         "code": plan.code,
         "name": plan.name,
         "description": plan.description,
         "duration_days": plan.duration_days,
-        "price_kopeks": plan.price_kopeks,
+        "price_kopeks": pricing.final_kopeks,
+        "original_price_kopeks": pricing.base_kopeks,
+        "discount_percent": pricing.discount_percent,
+        "discount_label": pricing.discount_label,
+        "discount_ends_at": (
+            format_iso_utc(pricing.discount_ends_at)
+            if pricing.discount_ends_at
+            else None
+        ),
         "max_devices": plan.max_devices,
         "traffic_limit_gb": plan.traffic_limit_gb if plan.traffic_limit_gb > 0 else None,
         "is_trial": plan.is_trial,
@@ -337,7 +347,9 @@ def create_platega_or_stub_payment(
     if plan is None:
         raise BillingNotFoundError("Тариф не найден")
 
-    if plan.price_kopeks > MAX_TRANSACTION_KOPEKS:
+    pricing = get_plan_pricing(plan)
+    amount_kopeks = pricing.final_kopeks
+    if amount_kopeks > MAX_TRANSACTION_KOPEKS:
         raise BillingError("Сумма одной транзакции не должна превышать 10 000 руб.")
 
     user = User.objects.select_for_update().get(pk=user.pk)
@@ -361,9 +373,20 @@ def create_platega_or_stub_payment(
     provider = settings.PAYMENT_PROVIDER
     web_base = settings.SUB_WEB_URL.rstrip("/")
 
+    discount_metadata = (
+        {
+            "discount_percent": pricing.discount_percent,
+            "original_amount_kopeks": pricing.base_kopeks,
+        }
+        if pricing.discount_percent > 0
+        else {}
+    )
+
     if provider == "stub":
         if not settings.ALLOW_STUB_PAYMENTS:
             raise BillingError("Тестовая оплата отключена.")
+        stub_metadata = {"email": cleaned_email} if cleaned_email else {}
+        stub_metadata.update(discount_metadata)
         return Payment.objects.create(
             payment_id=pay_id,
             user=user,
@@ -371,10 +394,10 @@ def create_platega_or_stub_payment(
             method=Payment.Method.EXTERNAL,
             payment_channel=payment_channel,
             provider="stub",
-            amount_kopeks=plan.price_kopeks,
+            amount_kopeks=amount_kopeks,
             status=Payment.Status.PENDING,
             payment_url=f"{web_base}/api/billing/mock-pay/{pay_id}/",
-            metadata={"email": cleaned_email} if cleaned_email else {},
+            metadata=stub_metadata,
         )
 
     if provider != "platega":
@@ -384,7 +407,7 @@ def create_platega_or_stub_payment(
     try:
         tx = create_platega_transaction(
             payment_id=pay_id,
-            amount_kopeks=plan.price_kopeks,
+            amount_kopeks=amount_kopeks,
             payment_method_key=payment_channel,
             description=f"Linkori: {plan.name}",
             user_email=platega_email,
@@ -396,6 +419,8 @@ def create_platega_or_stub_payment(
     except PlategaError as exc:
         raise BillingError(str(exc)) from exc
 
+    platega_metadata = {"email": platega_email, "channel": payment_channel}
+    platega_metadata.update(discount_metadata)
     return Payment.objects.create(
         payment_id=pay_id,
         user=user,
@@ -404,10 +429,10 @@ def create_platega_or_stub_payment(
         payment_channel=payment_channel,
         provider="platega",
         external_id=tx["transaction_id"],
-        amount_kopeks=plan.price_kopeks,
+        amount_kopeks=amount_kopeks,
         status=Payment.Status.PENDING,
         payment_url=tx["redirect_url"],
-        metadata={"email": platega_email, "channel": payment_channel},
+        metadata=platega_metadata,
     )
 
 

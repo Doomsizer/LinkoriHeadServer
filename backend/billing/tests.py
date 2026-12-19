@@ -8,20 +8,31 @@ from django.utils import timezone
 
 from accounts.models import User
 from billing.adfree import name_is_adfree, seed_default_adfree_servers
+from billing.holidays import get_plan_pricing
 from billing.models import (
     AdFreeServer,
+    HolidayCampaign,
     Payment,
     Plan,
     PromoCode,
     PromoCodeRedemption,
     Subscription,
 )
-from billing.services import BillingError, apply_referral_reward, redeem_promo_code
+from billing.services import (
+    BillingError,
+    apply_referral_reward,
+    create_platega_or_stub_payment,
+    format_iso_utc,
+    redeem_promo_code,
+    serialize_plan,
+)
 from billing.tasks import (
+    _format_promo_visit_alert,
     _nudge_kind,
     _nudge_text,
     remove_expired_subscription_clients,
     send_promo_activation_nudge,
+    send_promo_visit_alert,
     send_subscription_nudges,
 )
 from nodes.models import VpnNode
@@ -376,3 +387,314 @@ class ExpiredClientCleanupTests(TestCase):
         self.assertEqual(remove_expired_subscription_clients(), 1)
         self.assertEqual(remove_expired_subscription_clients(), 0)
         self.assertEqual(delete_mock.call_count, 1)
+
+
+class PromoVisitAlertTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="visit_user",
+            telegram_id=9501,
+            telegram_username="visit_user_tg",
+            email="visit@example.com",
+        )
+        self.plan = Plan.objects.create(
+            code="visit_plan",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=15000,
+            max_devices=3,
+        )
+        self.promo = PromoCode.objects.create(
+            code="NEWYEAR",
+            days=7,
+            plan=self.plan,
+        )
+
+    @override_settings(PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS=600)
+    @patch("billing.views.send_promo_visit_alert.delay")
+    def test_visit_from_guest_notifies_admin(self, delay_mock):
+        response = self.client.post(
+            "/api/billing/web/promo/visit/",
+            data=json.dumps({"code": " newyear ", "path": "/"}),
+            content_type="application/json",
+            REMOTE_ADDR="198.51.100.10",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        delay_mock.assert_called_once_with(
+            code="NEWYEAR",
+            promo_status="активен (+7 дн.)",
+            path="/",
+            username="",
+            telegram_id=None,
+            email="",
+        )
+
+    @override_settings(PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS=600)
+    @patch("billing.views.send_promo_visit_alert.delay")
+    def test_visit_from_authenticated_user_includes_profile(self, delay_mock):
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            "/api/billing/web/promo/visit/",
+            data=json.dumps({"code": "newyear", "path": "/cabinet"}),
+            content_type="application/json",
+            REMOTE_ADDR="198.51.100.11",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        delay_mock.assert_called_once_with(
+            code="NEWYEAR",
+            promo_status="активен (+7 дн.)",
+            path="/cabinet",
+            username="visit_user_tg",
+            telegram_id=9501,
+            email="visit@example.com",
+        )
+
+    @override_settings(PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS=600)
+    @patch("billing.views.send_promo_visit_alert.delay")
+    def test_repeat_visit_from_same_ip_is_throttled(self, delay_mock):
+        for _ in range(2):
+            self.client.post(
+                "/api/billing/web/promo/visit/",
+                data=json.dumps({"code": "newyear"}),
+                content_type="application/json",
+                REMOTE_ADDR="198.51.100.12",
+            )
+
+        self.assertEqual(delay_mock.call_count, 1)
+
+        self.client.post(
+            "/api/billing/web/promo/visit/",
+            data=json.dumps({"code": "newyear"}),
+            content_type="application/json",
+            REMOTE_ADDR="198.51.100.13",
+        )
+        self.assertEqual(delay_mock.call_count, 2)
+
+    @override_settings(PROMO_VISIT_NOTIFY_COOLDOWN_SECONDS=600)
+    @patch("billing.views.send_promo_visit_alert.delay")
+    def test_unknown_promo_still_notifies_and_blank_is_rejected(self, delay_mock):
+        unknown = self.client.post(
+            "/api/billing/web/promo/visit/",
+            data=json.dumps({"code": "unknown"}),
+            content_type="application/json",
+            REMOTE_ADDR="198.51.100.14",
+        )
+        blank = self.client.post(
+            "/api/billing/web/promo/visit/",
+            data=json.dumps({"code": "   "}),
+            content_type="application/json",
+            REMOTE_ADDR="198.51.100.15",
+        )
+
+        self.assertEqual(unknown.status_code, 200)
+        self.assertEqual(blank.status_code, 400)
+        delay_mock.assert_called_once_with(
+            code="UNKNOWN",
+            promo_status="не найден",
+            path="",
+            username="",
+            telegram_id=None,
+            email="",
+        )
+
+    def test_visit_alert_text_contains_visitor_details(self):
+        text = _format_promo_visit_alert(
+            code="NEWYEAR",
+            promo_status="активен (+7 дн.)",
+            path="/cabinet",
+            username="@visit_user_tg",
+            telegram_id=9501,
+            email="visit@example.com",
+        )
+
+        self.assertIn("Заход на сайт по промокоду", text)
+        self.assertIn("NEWYEAR", text)
+        self.assertIn("активен (+7 дн.)", text)
+        self.assertIn("/cabinet", text)
+        self.assertIn("@visit_user_tg", text)
+        self.assertIn("ID 9501", text)
+        self.assertIn("visit@example.com", text)
+
+    @override_settings(TELEGRAM_BOT_TOKEN="test-token", ADMIN_TELEGRAM_ID="42")
+    @patch("billing.tasks.send_admin_telegram_text")
+    def test_promo_visit_task_sends_text(self, send_mock):
+        send_mock.return_value = True
+
+        self.assertTrue(
+            send_promo_visit_alert(
+                code="NEWYEAR",
+                promo_status="не найден",
+                path="/",
+                username="",
+                telegram_id=None,
+                email="",
+            )
+        )
+
+        send_mock.assert_called_once()
+        text = send_mock.call_args.args[0]
+        self.assertIn("Пользователь: гость", text)
+
+
+class HolidayCampaignTests(TestCase):
+    def setUp(self):
+        self.now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        self.plan = Plan.objects.create(
+            code="holiday_month",
+            name="1 месяц",
+            duration_days=30,
+            price_kopeks=15000,
+            max_devices=3,
+        )
+        self.trial_plan = Plan.objects.create(
+            code="holiday_trial",
+            name="Пробный 3 дня",
+            duration_days=3,
+            price_kopeks=1000,
+            max_devices=1,
+            is_trial=True,
+        )
+        self.user = User.objects.create_user(
+            username="holiday_user",
+            telegram_id=9601,
+            email="holiday@example.com",
+            is_legal_accepted=True,
+        )
+
+    def _campaign(self, **overrides):
+        defaults = {
+            "name": "Новый год",
+            "is_active": True,
+            "theme_enabled": True,
+            "discount_percent": 20,
+            "discount_label": "Новогодняя скидка",
+            "include_trial": False,
+            "starts_at": self.now - timedelta(days=1),
+            "ends_at": self.now + timedelta(days=10),
+        }
+        defaults.update(overrides)
+        return HolidayCampaign.objects.create(**defaults)
+
+    def test_plan_serializes_holiday_discount(self):
+        campaign = self._campaign()
+
+        data = serialize_plan(self.plan)
+
+        self.assertEqual(data["price_kopeks"], 12000)
+        self.assertEqual(data["original_price_kopeks"], 15000)
+        self.assertEqual(data["discount_percent"], 20)
+        self.assertEqual(data["discount_label"], "Новогодняя скидка")
+        self.assertEqual(data["discount_ends_at"], format_iso_utc(campaign.ends_at))
+
+    def test_inactive_or_out_of_window_campaign_is_ignored(self):
+        self._campaign(is_active=False)
+        self.assertEqual(get_plan_pricing(self.plan, now=self.now).discount_percent, 0)
+
+        HolidayCampaign.objects.all().delete()
+        self._campaign(
+            starts_at=self.now + timedelta(hours=1),
+            ends_at=self.now + timedelta(days=1),
+        )
+        pricing = get_plan_pricing(self.plan, now=self.now)
+        self.assertEqual(pricing.discount_percent, 0)
+        self.assertEqual(pricing.final_kopeks, 15000)
+
+        HolidayCampaign.objects.all().delete()
+        self._campaign(
+            starts_at=self.now - timedelta(days=1),
+            ends_at=self.now - timedelta(hours=1),
+        )
+        pricing = get_plan_pricing(self.plan, now=self.now)
+        self.assertEqual(pricing.discount_percent, 0)
+        self.assertEqual(pricing.final_kopeks, 15000)
+
+    def test_trial_discount_only_when_enabled(self):
+        self._campaign(include_trial=False)
+        self.assertEqual(get_plan_pricing(self.trial_plan, now=self.now).final_kopeks, 1000)
+
+        HolidayCampaign.objects.all().delete()
+        self._campaign(include_trial=True)
+        pricing = get_plan_pricing(self.trial_plan, now=self.now)
+        self.assertEqual(pricing.discount_percent, 20)
+        self.assertEqual(pricing.final_kopeks, 800)
+
+    def test_public_holiday_and_plans_endpoints_return_campaign(self):
+        self._campaign(
+            banner_title="С Новым годом!",
+            banner_text="Скидка {percent}% на тарифы.",
+        )
+
+        holiday = self.client.get("/api/billing/holiday/")
+        self.assertEqual(holiday.status_code, 200)
+        holiday_data = holiday.json()
+        self.assertTrue(holiday_data["active"])
+        self.assertTrue(holiday_data["theme_enabled"])
+        self.assertEqual(holiday_data["banner_title"], "С Новым годом!")
+        self.assertEqual(holiday_data["discount_percent"], 20)
+
+        plans = self.client.get("/api/billing/plans/")
+        self.assertEqual(plans.status_code, 200)
+        plan_data = next(item for item in plans.json() if item["id"] == self.plan.id)
+        self.assertEqual(plan_data["price_kopeks"], 12000)
+        self.assertEqual(plan_data["original_price_kopeks"], 15000)
+        self.assertEqual(plan_data["discount_percent"], 20)
+
+    def test_public_holiday_endpoint_is_inactive_without_campaign(self):
+        holiday = self.client.get("/api/billing/holiday/")
+
+        self.assertEqual(holiday.status_code, 200)
+        self.assertFalse(holiday.json()["active"])
+
+    def test_checkout_uses_discounted_amount(self):
+        self._campaign()
+
+        with override_settings(PAYMENT_PROVIDER="stub", ALLOW_STUB_PAYMENTS=True):
+            payment = create_platega_or_stub_payment(
+                user=self.user,
+                plan_id=self.plan.id,
+                payment_channel="sbp",
+                email="",
+            )
+
+        self.assertEqual(payment.amount_kopeks, 12000)
+        self.assertEqual(payment.metadata["discount_percent"], 20)
+        self.assertEqual(payment.metadata["original_amount_kopeks"], 15000)
+
+    def test_transaction_limit_checks_discounted_amount(self):
+        self._campaign()
+        costly_plan = Plan.objects.create(
+            code="holiday_costly",
+            name="Год",
+            duration_days=365,
+            price_kopeks=1_200_000,
+            max_devices=10,
+        )
+
+        with override_settings(PAYMENT_PROVIDER="stub", ALLOW_STUB_PAYMENTS=True):
+            payment = create_platega_or_stub_payment(
+                user=self.user,
+                plan_id=costly_plan.id,
+                payment_channel="sbp",
+                email="",
+            )
+        self.assertEqual(payment.amount_kopeks, 960_000)
+
+        too_costly = Plan.objects.create(
+            code="holiday_too_costly",
+            name="Год+",
+            duration_days=365,
+            price_kopeks=1_400_000,
+            max_devices=10,
+        )
+        with override_settings(PAYMENT_PROVIDER="stub", ALLOW_STUB_PAYMENTS=True):
+            with self.assertRaises(BillingError):
+                create_platega_or_stub_payment(
+                    user=self.user,
+                    plan_id=too_costly.id,
+                    payment_channel="sbp",
+                    email="",
+                )
